@@ -3,6 +3,7 @@
  * unrealized gain, allocation by asset class, the holdings table with concentration flags and the most
  * recent investment transactions.
  */
+import Link from "next/link";
 import { Amount, Delta } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
 import { Card } from "@/components/ui/card";
@@ -17,6 +18,8 @@ export interface TxnRow {
   id: string;
   date: string;
   type: string;
+  /** Empty when the row has no security (a deposit, a fee). */
+  ticker: string;
   name: string;
   quantity: number | null;
   price: number | null;
@@ -117,7 +120,13 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
                 const over = flagged.some((f) => f.security_id === p.security_id);
                 return (
                   <TableRow key={p.security_id}>
-                    <TableCell className="font-mono">{p.ticker || "—"}</TableCell>
+                    <TableCell className="font-mono">
+                      {p.ticker && !p.cash ? (
+                        <Link href={`/investments/${encodeURIComponent(p.ticker)}`} className="font-medium hover:underline">
+                          {p.ticker}
+                        </Link>
+                      ) : p.ticker || "—"}
+                    </TableCell>
                     <TableCell className="max-w-56 truncate text-muted-foreground">{p.name}</TableCell>
                     <TableCell className="text-right tabular-nums">{qty(p.quantity)}</TableCell>
                     <TableCell className="text-right tabular-nums">
@@ -165,7 +174,11 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
                 <TableRow key={x.id}>
                   <TableCell className="text-muted-foreground">{shortDate(x.date)}</TableCell>
                   <TableCell className="capitalize">{x.type}</TableCell>
-                  <TableCell className="max-w-56 truncate">{x.name}</TableCell>
+                  <TableCell className="max-w-56 truncate">
+                    {x.ticker ? (
+                      <Link href={`/investments/${encodeURIComponent(x.ticker)}`} className="hover:underline">{x.name}</Link>
+                    ) : x.name}
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">{qty(x.quantity)}</TableCell>
                   <TableCell className="text-right tabular-nums">{x.price === null ? "—" : money(x.price)}</TableCell>
                   <TableCell className="text-right"><Amount value={x.amount} /></TableCell>

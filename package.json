@@ -21,7 +21,8 @@
     "purge:sandbox": "tsx scripts/purge-sandbox.ts",
     "mcp": "tsx mcp/server.ts",
     "plaid:webhooks": "tsx scripts/set-webhooks.ts",
-    "backup": "tsx scripts/backup.ts"
+    "backup": "tsx scripts/backup.ts",
+    "import:notes": "tsx scripts/import-notes.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

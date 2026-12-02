@@ -167,3 +167,77 @@ export async function refreshPrices(
   }
   return res;
 }
+
+/** The `analytics_cache` row that records the last refresh day, the tickers it covered and `missing`. */
+interface Guard {
+  day?: string;
+  tickers?: string[];
+  missing?: Record<string, string>;
+}
+
+/**
+ * Refreshes closes at most once a day, and again whenever a ticker outside the day's covered set is asked for,
+ * keeping the covered set as the union of every caller's tickers that day. Returns `missing` (tickers the source
+ * has no data for). Never throws: on failure the stored closes stay and `missing` is what the guard last held.
+ */
+export async function ensurePrices(db: AdminClient, tickers: string[]): Promise<Record<string, string>> {
+  let missing: Record<string, string> = {};
+  try {
+    const today = isoDate();
+    const { data } = await db.from("analytics_cache").select("payload").eq("key", "prices_refreshed").maybeSingle();
+    const prev = data?.payload as Guard | null | undefined;
+    missing = prev?.missing ?? {};
+    const seen = prev?.day === today ? prev.tickers ?? [] : [];
+    const fresh = tickers.filter((t) => !seen.includes(t));
+    if (fresh.length === 0) return missing;
+    ({ missing } = await refreshPrices(db, prev?.day === today ? fresh : tickers, missing));
+    const payload: Guard = { day: today, tickers: [...new Set([...seen, ...tickers])], missing };
+    await db.from("analytics_cache").upsert({ key: "prices_refreshed", payload: payload as never });
+  } catch {
+    // Prices stay as stored; callers show why a number is unavailable.
+  }
+  return missing;
+}
+
+/** Today's price, previous close and 52-week range from Yahoo's chart metadata. */
+export interface Quote {
+  price: number;
+  prevClose: number | null;
+  hi52: number | null;
+  lo52: number | null;
+  name: string | null;
+  time: number | null;
+}
+
+/** Parses the quote fields from a chart JSON body, or null when the body has no usable price. */
+export function parseQuote(body: string): Quote | null {
+  try {
+    const m = (JSON.parse(body) as { chart?: { result?: Array<{ meta?: Record<string, unknown> }> } })
+      .chart?.result?.[0]?.meta;
+    const num = (k: string) => (typeof m?.[k] === "number" && Number.isFinite(m[k]) ? m[k] as number : null);
+    const price = num("regularMarketPrice");
+    if (!price) return null;
+    return {
+      price, prevClose: num("chartPreviousClose") ?? num("previousClose"), hi52: num("fiftyTwoWeekHigh"),
+      lo52: num("fiftyTwoWeekLow"), time: num("regularMarketTime"),
+      name: typeof m?.longName === "string" ? m.longName : typeof m?.shortName === "string" ? m.shortName : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Fetches the live quote for a US ticker, cached for 5 minutes, or null when the source has none. */
+export async function liveQuote(ticker: string): Promise<Quote | null> {
+  if (!US_TICKER.test(ticker)) return null;
+  try {
+    const sym = encodeURIComponent(ticker.replace(".", "-"));
+    const r = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${sym}?range=1d&interval=1d`,
+      { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(TIMEOUT_MS), next: { revalidate: 300 } },
+    );
+    return r.ok ? parseQuote(await r.text()) : null;
+  } catch {
+    return null;
+  }
+}

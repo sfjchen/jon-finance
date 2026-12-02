@@ -387,6 +387,18 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"stock_notes": {
+                  Row: {
+                    "as_of": string,"body": string,"created_at": string,"id": string,"source": string | null,"stance": string | null,"ticker": string | null,"title": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "as_of"?: string,"body"?: string,"created_at"?: string,"id"?: string,"source"?: string | null,"stance"?: string | null,"ticker": string | null,"title": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "as_of"?: string,"body"?: string,"created_at"?: string,"id"?: string,"source"?: string | null,"stance"?: string | null,"ticker"?: string | null,"title"?: string,"updated_at"?: string
+                  }
+                  Relationships: []
                 },"shared_expenses": {
                   Row: {
                     "created_at": string,"expected_back": number | null,"shares": NonNullable<Json>,"transaction_id": string,"updated_at": string,"written_off": boolean

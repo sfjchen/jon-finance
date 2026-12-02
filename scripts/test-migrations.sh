@@ -95,5 +95,30 @@ begin
   select count(*) into n from category_rules where pattern = 'ZELLE';
   assert n = 0, 'the blanket ZELLE transfer rule should be gone';
 end $$;
+
+-- Stock notes: a portfolio-wide note has no ticker and no stance, titles are unique per ticker (null included),
+-- and a ticker note needs a stance.
+do $$
+declare failed boolean := false;
+begin
+  insert into stock_notes (ticker, stance, title) values ('TOST', 'long', 'Thesis'), (null, null, 'Goals');
+  begin
+    insert into stock_notes (ticker, stance, title) values (null, null, 'Goals');
+  exception when unique_violation then failed := true;
+  end;
+  assert failed, 'a second portfolio note with the same title should fail';
+  failed := false;
+  begin
+    insert into stock_notes (ticker, title) values ('W', 'No stance');
+  exception when check_violation then failed := true;
+  end;
+  assert failed, 'a ticker note without a stance should fail';
+  failed := false;
+  begin
+    insert into stock_notes (ticker, stance, title) values ('tost', 'long', 'Lowercase');
+  exception when check_violation then failed := true;
+  end;
+  assert failed, 'a lowercase ticker should fail';
+end $$;
 SQL
-echo "migrations apply cleanly and the reimbursement views pass"
+echo "migrations apply cleanly and the reimbursement views and stock notes checks pass"
