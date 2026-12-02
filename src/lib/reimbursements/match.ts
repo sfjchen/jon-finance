@@ -299,6 +299,18 @@ export interface ExistingLink {
   reasons?: string[];
 }
 
+/** The reason on a link made by hand (the page's manual link, the MCP `link_repayment` tool). */
+export const HAND = "linked by hand";
+
+/**
+ * Returns true when a link is the matcher's own work, which each run may replace or delete: automatic, not
+ * rejected, and not made by hand (a hand link from chat stays `auto` until the owner decides it, yet no rerun
+ * of the matcher would propose it again).
+ */
+export function engineLink(l: ExistingLink): boolean {
+  return l.source === "auto" && l.status !== "rejected" && !l.reasons?.includes(HAND);
+}
+
 /** Counts the owner's confirmed and rejected links per kind of evidence. */
 export function calibrateLinks(existing: ExistingLink[]): Map<string, Tally> {
   const out = new Map<string, Tally>();

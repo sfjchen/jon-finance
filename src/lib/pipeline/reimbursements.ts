@@ -9,7 +9,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { loadLinks, loadMatchTxns } from "@/lib/load";
-import { MATCH_DEFAULTS, matchReimbursements } from "@/lib/reimbursements/match";
+import { engineLink, MATCH_DEFAULTS, matchReimbursements } from "@/lib/reimbursements/match";
 
 type Db = SupabaseClient<Database>;
 
@@ -37,8 +37,7 @@ export async function detectReimbursements(
     // Every inflow in the window, payment to a person or not: a row that stopped counting as one (a parser fix)
     // loses the engine's links to it here.
     const inflows = new Set(txns.filter((t) => t.amount > 0 && t.posted_date >= cut).map((t) => t.id));
-    const mine = (l: (typeof links)[number]) => l.source === "auto" && l.status !== "rejected" &&
-        inflows.has(l.repayment_id);
+    const mine = (l: (typeof links)[number]) => engineLink(l) && inflows.has(l.repayment_id);
     const proposed = matchReimbursements(txns, links.filter((l) => !mine(l)), MATCH_DEFAULTS, cut);
 
     // The engine's old links are replaced without a gap: new pairs are inserted (never touching a link the owner

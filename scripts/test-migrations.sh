@@ -153,5 +153,14 @@ begin
   end;
   assert failed, 'a lowercase ticker should fail';
 end $$;
+
+-- Student deposit rules: Stanford's student account refund is income, an ASSU payback is a transfer in.
+do $$
+begin
+  assert (select category_id from category_rules where 'STANFORD UNIVERS SU DIRECT 123 I*SF1' ~* pattern
+    and match_field = 'raw_description' order by priority limit 1) = 'INCOME_OTHER_INCOME', 'SU DIRECT rule';
+  assert (select category_id from category_rules where 'ASSOCIATED STUDE 03/03/2025 9 RMR*IV*R-1' ~* pattern
+    and match_field = 'raw_description' order by priority limit 1) = 'TRANSFER_IN_OTHER_TRANSFER_IN', 'ASSU rule';
+end $$;
 SQL
 echo "migrations apply cleanly and the reimbursement views and stock notes checks pass"

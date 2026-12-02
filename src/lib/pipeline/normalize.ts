@@ -45,7 +45,6 @@ const KNOWN_ALIASES: Array<[RegExp, string]> = [
   [/\bcaltrain\b/i, "CALTRAIN"],
   [/\bbart\b/i, "BART"],
   [/\bclipper\b/i, "CLIPPER"],
-  [/\bstanford\b/i, "STANFORD"],
 ];
 
 export function normalizeMerchant(input: string | null | undefined, plaidMerchantName?: string | null): string {

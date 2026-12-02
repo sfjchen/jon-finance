@@ -135,7 +135,7 @@ export default async function CashFlowPage({ searchParams }: PageProps<"/cash-fl
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile
-          label="Income" sub="positive income rows"
+          label="Income" sub={tot.income > 0 ? "positive income rows" : "no paycheck or other income"}
           value={<Link href={txnHref(month, undefined, undefined, "income")} className="hover:underline">
             {money(tot.income)}
           </Link>}
@@ -154,6 +154,21 @@ export default async function CashFlowPage({ searchParams }: PageProps<"/cash-fl
         />
       </section>
 
+      {tot.income === 0 && facts.txnCount > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          No income posted in {monthName(month)}: no paycheck, stipend or other income row.
+          {tot.otherIn > 0 ? (
+            <>
+              {" "}
+              <Link href={txnHref(month, "TRANSFER_IN")} className="tabular-nums hover:underline">
+                {money(tot.otherIn)}
+              </Link>{" "}
+              arrived as transfers in, deposits or repayments from people, which do not count as income.
+            </>
+          ) : null}
+        </p>
+      ) : null}
+
       <Section
         title="Summary"
         hint={row && p?.text ? `${p.model ?? ""} · written ${shortDate(row.computed_at)}` :
@@ -162,7 +177,9 @@ export default async function CashFlowPage({ searchParams }: PageProps<"/cash-fl
         <div className="space-y-3 px-4 py-3">
           {bullets.length ? (
             <ul className="list-disc space-y-1 pl-5 text-sm">{bullets.map((b) => <li key={b}>{b}</li>)}</ul>
-          ) : <p className="text-sm text-muted-foreground">No summary for {monthName(month)} yet.</p>}
+          ) : <p className="text-sm text-muted-foreground">
+            Not written for {monthName(month)} yet. Write summary turns this month&apos;s numbers into a few lines.
+          </p>}
           <div className="flex flex-wrap items-center gap-3">
             {facts.txnCount > 0 ? <WriteButton month={month} again={bullets.length > 0} /> : null}
             {stale ? <span className="text-xs text-warn">Numbers changed since this was written</span> : null}

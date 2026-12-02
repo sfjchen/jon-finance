@@ -269,6 +269,15 @@ export function resolvePlaidCategory(primary?: string | null, detailed?: string 
   return null;
 }
 
+/**
+ * Returns true when a merchant's cached category must not file an inflow: the cache is keyed by merchant and set
+ * from its purchases, so an expense category on money arriving is only right for a refund. Plaid labels each row
+ * with its direction, and when it calls the inflow income or a transfer in, that label wins.
+ */
+export function cacheMissesInflow(amount: number, cached: string | null, plaidPrimary: string | null): boolean {
+  return amount > 0 && categoryById(cached)?.kind === "expense" && /^(INCOME|TRANSFER_IN)$/.test(plaidPrimary ?? "");
+}
+
 /** The compact list the LLM is allowed to choose from. */
 export function llmCategoryChoices(): string[] {
   return ALL.map((c) => c.id);

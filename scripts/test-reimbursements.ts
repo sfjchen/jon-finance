@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { importerById } from "../src/lib/importers";
 import { normalizeMerchant } from "../src/lib/pipeline/normalize";
 import {
-  guessP2P, learnP2P, matchReimbursements, memoCategory, p2pOf, personKey, splitOf, walletLine, type MatchTxn,
+  engineLink, guessP2P, HAND, learnP2P, matchReimbursements, memoCategory, p2pOf, personKey, splitOf, walletLine,
+  type MatchTxn,
 } from "../src/lib/reimbursements/match";
 import { summarize, type LinkRow } from "../src/lib/reimbursements/summary";
 
@@ -259,3 +260,10 @@ const after = (status: "confirmed" | "rejected") => matchReimbursements(
 ).find((l) => l.repayment_id === "r2");
 assert.ok(after("confirmed")!.score > before.score, "a confirmed pair raises the next one");
 assert.ok((after("rejected")?.score ?? 0) < before.score, "a rejected pair lowers the next one");
+
+// A rerun replaces only the matcher's own links: never a hand link from chat (still "auto"), a rejection or the owner's.
+const lk = { expense_id: "e", repayment_id: "r", amount: 5 };
+assert.equal(engineLink({ ...lk, status: "confirmed", source: "auto", reasons: ["memo names merchant"] }), true);
+assert.equal(engineLink({ ...lk, status: "confirmed", source: "auto", reasons: [HAND] }), false);
+assert.equal(engineLink({ ...lk, status: "rejected", source: "auto", reasons: [] }), false);
+assert.equal(engineLink({ ...lk, status: "confirmed", source: "user", reasons: [] }), false);

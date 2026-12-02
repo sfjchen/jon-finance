@@ -74,16 +74,21 @@ export function incomeOf(r: CfRow): number {
   return r.category_kind === "income" && r.net > 0 ? r.net : 0;
 }
 
-/** Sums income and spending for month `m` and derives net and the savings rate (null without income). */
+/**
+ * Sums income and spending for month `m` and derives net and the savings rate (null without income). `otherIn`
+ * is money that arrived but is not income: transfers in from other people's accounts, cash and check deposits,
+ * and repayments not yet linked to a purchase (own-account transfers are already out of the ledger).
+ */
 export function monthTotals(rows: CfRow[], m: string) {
-  let income = 0, spending = 0;
+  let income = 0, spending = 0, otherIn = 0;
   for (const r of rows) {
     if (r.posted_date.slice(0, 7) !== m) continue;
     income += incomeOf(r);
     spending += spendOf(r);
+    if (r.category_primary === "TRANSFER_IN" && r.net > 0) otherIn += r.net;
   }
   const net = income - spending;
-  return { income, spending, net, rate: income > 0 ? net / income : null };
+  return { income, spending, net, rate: income > 0 ? net / income : null, otherIn };
 }
 
 /**

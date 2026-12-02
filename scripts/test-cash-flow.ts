@@ -55,6 +55,14 @@ assert.equal(t.spending, 1500 + 100 - 30 + 50 + 400);
 assert.equal(t.net, 4020 - 2020);
 assert.ok(Math.abs((t.rate ?? 0) - 2000 / 4020) < 1e-9);
 assert.equal(monthTotals(rows, "2026-06").rate, null);
+assert.equal(t.otherIn, 0);
+const gift = row("2026-09-30", 1000, {
+  category_id: "TRANSFER_IN_OTHER_TRANSFER_IN", category_primary: "TRANSFER_IN", category_kind: "transfer",
+});
+const cardPay = row("2026-09-30", 600, { category_primary: "LOAN_PAYMENTS", category_kind: "transfer" });
+const none = monthTotals([gift, cardPay], "2026-09");
+assert.equal(none.income, 0);
+assert.equal(none.otherIn, 1000);
 
 const b = breakdown(rows, "2026-10");
 assert.equal(b.total, 2020);

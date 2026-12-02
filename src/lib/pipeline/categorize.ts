@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { AdminClient } from "@/lib/supabase/admin";
-import { resolvePlaidCategory } from "@/lib/categories";
+import { cacheMissesInflow, resolvePlaidCategory } from "@/lib/categories";
 import { displayNameFromNorm } from "@/lib/pipeline/normalize";
 import { classifyMerchants, type MerchantToClassify } from "@/lib/llm/gemini";
 import { notPerson } from "@/lib/reimbursements/p2p";
@@ -150,17 +150,21 @@ export async function categorizePending(
       continue;
     }
 
-    // 4. merchant cache
-    if (m?.category_id && m.source !== "none") {
+    // 4. merchant cache, unless it would file money arriving under the merchant's purchase category
+    const inflowMiss = cacheMissesInflow(Number(t.amount), m?.category_id ?? null, t.plaid_pfc_primary);
+    if (m?.category_id && m.source !== "none" && !inflowMiss) {
       const conf = Number(m.confidence ?? 0.8);
       updates.push({ id: t.id, category_id: m.category_id, category_source: "merchant", category_confidence: conf, merchant_id: m.id, needs_review: conf < LLM_REVIEW_THRESHOLD });
       continue;
     }
-    // 5. Plaid PFC with high confidence
+    // 5. Plaid PFC with high confidence, or at any confidence on an inflow the merchant cache missed (the LLM
+    //    step would overwrite the merchant's cached purchase category with this row's)
     const plaidCat = resolvePlaidCategory(t.plaid_pfc_primary, t.plaid_pfc_detailed);
     const plaidConf = t.plaid_pfc_confidence;
-    if (plaidCat && (plaidConf === "VERY_HIGH" || plaidConf === "HIGH")) {
-      updates.push({ id: t.id, category_id: plaidCat, category_source: "plaid", category_confidence: plaidConf === "VERY_HIGH" ? 0.95 : 0.85, merchant_id: m?.id ?? null, needs_review: false });
+    const high = plaidConf === "VERY_HIGH" || plaidConf === "HIGH";
+    if (plaidCat && (high || inflowMiss)) {
+      const conf = plaidConf === "VERY_HIGH" ? 0.95 : high ? 0.85 : 0.5;
+      updates.push({ id: t.id, category_id: plaidCat, category_source: "plaid", category_confidence: conf, merchant_id: m?.id ?? null, needs_review: !high });
       continue;
     }
     // 6. collect for LLM, except a wallet row Plaid does not tie to a merchant, which may carry a person's name
