@@ -15,7 +15,7 @@ import type { Trend } from "@/lib/analytics/cash-flow";
 /** Renders the stacked income and spending bars for `trend`. */
 export function TrendChart({ trend }: { trend: Trend }) {
   const router = useRouter();
-  const cfg: ChartConfig = { income: { label: "Income", color: "#2E7D5B" } };
+  const cfg: ChartConfig = { income: { label: "Income", color: "var(--up)" } };
   for (const c of trend.cats) cfg[c.id] = { label: c.name, color: c.color };
   const data = trend.months.map((t) => ({
     month: t.month, label: monthLabel(`${t.month}-01`), income: t.income, ...t.by,

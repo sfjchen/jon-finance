@@ -55,7 +55,7 @@ export default async function HomePage() {
   const findings = findLookOffs(await loadLedger(supabase, addDays(today, -400)), today);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <section className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
           <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Net worth</p>
@@ -89,13 +89,14 @@ export default async function HomePage() {
         <KpiTile label="To review" value={reviewCount ?? 0} sub={<Link href="/transactions?review=1" className="underline underline-offset-2">open queue</Link>} />
       </section>
 
-      <LookOffCard findings={findings} />
-
-      <section className="grid gap-4 lg:grid-cols-5">
-        <Card className="p-4 shadow-none lg:col-span-3">
+      <section className="grid gap-4 lg:grid-cols-3">
+        <Card className="p-4 shadow-none">
           <div className="flex items-baseline justify-between">
             <h2 className="text-sm font-medium">Cash flow, last 6 months</h2>
-            <span className="text-xs text-muted-foreground">income vs spending</span>
+            <span className="text-xs text-muted-foreground flex items-center gap-3">
+              <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-up" />income</span>
+              <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-primary" />spending</span>
+            </span>
           </div>
           <div className="mt-4 grid grid-cols-6 gap-2 items-end h-40">
             {sorted.slice(-6).map((m) => {
@@ -103,8 +104,8 @@ export default async function HomePage() {
               return (
                 <div key={String(m.month)} className="flex flex-col items-center gap-1 h-full justify-end">
                   <div className="flex items-end gap-1 h-full w-full justify-center">
-                    <div className="w-3 rounded-sm bg-emerald-600/80" style={{ height: `${(inc / maxBar) * 100}%` }} title={`Income ${money(inc)}`} />
-                    <div className="w-3 rounded-sm bg-foreground/70" style={{ height: `${(sp / maxBar) * 100}%` }} title={`Spending ${money(sp)}`} />
+                    <div className="w-3 rounded-sm bg-up" style={{ height: `${(inc / maxBar) * 100}%` }} title={`Income ${money(inc)}`} />
+                    <div className="w-3 rounded-sm bg-primary" style={{ height: `${(sp / maxBar) * 100}%` }} title={`Spending ${money(sp)}`} />
                   </div>
                   <span className="text-[10px] text-muted-foreground">{monthLabel(String(m.month))}</span>
                 </div>
@@ -114,13 +115,15 @@ export default async function HomePage() {
           </div>
         </Card>
 
-        <Card className="p-4 shadow-none lg:col-span-2">
+        <LookOffCard findings={findings} max={4} />
+
+        <Card className="p-4 shadow-none">
           <div className="flex items-baseline justify-between">
             <h2 className="text-sm font-medium">Recent</h2>
             <Link href="/transactions" className="text-xs text-muted-foreground underline underline-offset-2">all transactions</Link>
           </div>
           <ul className="mt-3 divide-y divide-border">
-            {(recent ?? []).map((t) => (
+            {(recent ?? []).slice(0, 5).map((t) => (
               <li key={t.id} className="flex items-center justify-between gap-3 py-2">
                 <div className="min-w-0">
                   <p className="text-sm truncate">{t.merchant_norm}</p>

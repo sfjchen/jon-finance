@@ -1,7 +1,13 @@
+/**
+ * Accounts page: every linked account on 1 screen. Totals sit on top, each bank connection is a chip
+ * with its sync state, and the accounts are grouped by what they hold (cash, cards, investments) in
+ * compact rows, so nothing needs scrolling at a normal desktop height.
+ */
 import { requireOwner } from "@/lib/auth";
-import { money, longDate } from "@/lib/format";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { money, moneyCompact, shortDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { KpiTile } from "@/components/kpi-tile";
+import { Section } from "@/components/section";
 import { PlaidLinkButton } from "./plaid-link-button";
 import { SyncButton } from "./sync-button";
 import { AutoRefresh } from "./auto-refresh";
@@ -10,112 +16,159 @@ import { ImportCsvDialog } from "./import-csv-dialog";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Accounts" };
 
-/** Returns the ISO timestamp `n` minutes before the request, kept out of the component body for the purity lint. */
+/** Returns the ISO timestamp `n` minutes before the request (outside the component for the purity lint). */
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+/** Shows a bank's logo as a small circle, or a dot in its brand color when Plaid sent no logo. */
+function Logo({ item }: { item?: { institution_logo: string | null; institution_color: string | null } }) {
+  if (!item?.institution_logo) {
+    return <span className="size-5 rounded-full shrink-0 bg-muted" style={{ backgroundColor: item?.institution_color ?? undefined }} />;
+  }
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={`data:image/png;base64,${item.institution_logo}`} alt="" className="size-5 rounded-full shrink-0" />;
+}
+
+const DOT = { ok: "bg-up", syncing: "bg-warn animate-pulse", broken: "bg-destructive" } as const;
+
+const GROUPS = [
+  { title: "Cash", kinds: ["depository"] },
+  { title: "Credit cards and loans", kinds: ["credit", "loan"] },
+  { title: "Investments", kinds: ["investment"] },
+  { title: "Other", kinds: ["other"] },
+] as const;
 
 export default async function AccountsPage() {
   const { supabase } = await requireOwner();
   // A run still marked running after 6 minutes was cut off by the function limit, not in progress.
-  const [{ data: items }, { data: accounts }, { data: running }] = await Promise.all([
-    supabase.from("plaid_items").select("id, item_id, institution_id, institution_name, institution_logo, institution_color, status, error_message, last_synced_at, consent_expires_at, products").order("created_at"),
-    supabase.from("accounts").select("id, plaid_item_id, name, official_name, mask, kind, subtype, current_balance, available_balance, credit_limit, balance_as_of, institution_name, source").order("kind").order("name"),
+  const [{ data: items }, { data: accounts }, { data: running }, { data: cards }] = await Promise.all([
+    supabase.from("plaid_items")
+        .select(`id, item_id, institution_id, institution_name, institution_logo, institution_color, status,
+            error_message, last_synced_at`)
+        .order("created_at"),
+    supabase.from("accounts")
+        .select(`id, plaid_item_id, card_id, name, mask, kind, current_balance, available_balance, credit_limit,
+            institution_name, source`)
+        .order("institution_name").order("name"),
     supabase.from("sync_runs").select("plaid_item_id").eq("status", "running").gte("started_at", minutesAgo(6)),
+    supabase.from("cards").select("id, name"),
   ]);
+  const env = process.env.PLAID_ENV === "production" ? "production" : "sandbox";
   const syncing = new Set((running ?? []).map((r) => r.plaid_item_id));
   const linked = (items ?? []).flatMap((i) => (i.institution_id && i.status !== "removed" ? [i.institution_id] : []));
-  const env = process.env.PLAID_ENV === "production" ? "production" : "sandbox";
-  const byItem = new Map<string | null, NonNullable<typeof accounts>>();
-  for (const a of accounts ?? []) byItem.set(a.plaid_item_id, [...(byItem.get(a.plaid_item_id) ?? []), a]);
+  const itemById = new Map((items ?? []).map((i) => [i.id, i]));
+  const cardName = new Map((cards ?? []).map((c) => [c.id, c.name]));
+  const all = accounts ?? [];
+  const sum = (kinds: readonly string[]) =>
+    all.filter((a) => kinds.includes(a.kind)).reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
+  const cash = sum(["depository"]), owed = sum(["credit", "loan"]), invested = sum(["investment", "other"]);
+  const groups = GROUPS
+      .map((g) => ({ ...g, rows: all.filter((a) => (g.kinds as readonly string[]).includes(a.kind)) }))
+      .filter((g) => g.rows.length);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <AutoRefresh active={syncing.size > 0} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Accounts</h1>
           <p className="text-sm text-muted-foreground">
-            Plaid <Badge variant={env === "production" ? "default" : "secondary"} className="align-middle">{env}</Badge>
-            {" · "}{items?.length ?? 0} of 10 Items used
+            {all.length} accounts · {items?.length ?? 0} of 10 bank connections
+            {env === "sandbox" ? " · Plaid sandbox" : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <ImportCsvDialog accounts={(accounts ?? []).map((a) => ({ id: a.id, name: a.name, institution_name: a.institution_name, mask: a.mask, kind: a.kind, source: a.source }))} />
+          <ImportCsvDialog accounts={all.map(({ id, name, institution_name, mask, kind, source }) => (
+            { id, name, institution_name, mask, kind, source }
+          ))} />
           <SyncButton />
           <PlaidLinkButton linked={linked} />
         </div>
       </div>
 
       {env === "sandbox" ? (
-        <Card className="p-4 shadow-none">
-          <p className="text-sm text-muted-foreground">
-            Sandbox mode: in Plaid Link pick any bank and sign in with <code className="font-mono text-foreground">user_good</code> / <code className="font-mono text-foreground">pass_good</code>.
-            Switch <code className="font-mono text-foreground">PLAID_ENV=production</code> to link real accounts.
-          </p>
-        </Card>
+        <p className="text-sm text-muted-foreground">
+          Sandbox mode: pick any bank in Plaid Link and sign in with{" "}
+          <code className="font-mono text-foreground">user_good</code> / <code className="font-mono text-foreground">pass_good</code>.
+        </p>
       ) : null}
 
-      {(items ?? []).length === 0 && (accounts ?? []).length === 0 ? (
-        <Card className="p-8 shadow-none text-center">
-          <p className="font-medium">No accounts linked</p>
-          <p className="text-sm text-muted-foreground mt-1">Use “Link account” to connect a bank, card, or brokerage through Plaid.</p>
-        </Card>
-      ) : null}
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile label="Cash" value={moneyCompact(cash)} />
+        <KpiTile label="Owed" value={moneyCompact(owed)} />
+        <KpiTile label="Invested" value={moneyCompact(invested)} />
+        <KpiTile label="Net" value={moneyCompact(cash + invested - owed)} sub="cash + invested − owed" />
+      </section>
 
-      {(items ?? []).map((item) => {
-        const accts = byItem.get(item.id) ?? [];
-        return (
-          <Card key={item.id} className="p-0 shadow-none overflow-hidden">
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
-              <div className="flex items-center gap-3 min-w-0">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {item.institution_logo ? <img src={`data:image/png;base64,${item.institution_logo}`} alt="" className="size-7 rounded-md" /> : <span className="size-7 rounded-md" style={{ backgroundColor: item.institution_color ?? "#999" }} />}
-                <div className="min-w-0">
-                  <p className="font-medium truncate">{item.institution_name ?? "Institution"}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {item.last_synced_at ? `Synced ${longDate(item.last_synced_at)}` : "Never synced"}
-                    {item.consent_expires_at ? ` · consent expires ${longDate(item.consent_expires_at)}` : ""}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {syncing.has(item.id) ? <Badge variant="outline">Syncing…</Badge> : null}
-                {item.status === "active" ? <Badge variant="secondary">active</Badge> : <Badge variant="destructive">{item.status}</Badge>}
-                {item.status !== "active" ? <PlaidLinkButton itemId={item.item_id} label="Fix connection" /> : null}
-              </div>
-            </div>
-            {item.error_message ? <p className="px-4 py-2 text-xs text-destructive border-b border-border">{item.error_message}</p> : null}
-            <ul className="divide-y divide-border">
-              {accts.map((a) => (
-                <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate">{a.name}{a.mask ? <span className="text-muted-foreground"> ••{a.mask}</span> : null}</p>
-                    <p className="text-xs text-muted-foreground">{a.kind}{a.subtype ? ` · ${a.subtype}` : ""}</p>
-                  </div>
-                  <div className="text-right tabular-nums">
-                    <p>{money(a.current_balance)}</p>
-                    {a.kind === "credit" && a.credit_limit ? <p className="text-xs text-muted-foreground">of {money(a.credit_limit)} limit</p> : null}
-                    {a.kind === "depository" && a.available_balance !== null ? <p className="text-xs text-muted-foreground">{money(a.available_balance)} available</p> : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        );
-      })}
-
-      {(byItem.get(null) ?? []).length ? (
-        <Card className="p-0 shadow-none overflow-hidden">
-          <div className="px-4 py-3 border-b border-border font-medium">Manual / CSV accounts</div>
-          <ul className="divide-y divide-border">
-            {(byItem.get(null) ?? []).map((a) => (
-              <li key={a.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
-                <span>{a.institution_name} · {a.name}</span>
-                <span className="tabular-nums">{money(a.current_balance)}</span>
+      {(items ?? []).length ? (
+        <ul className="flex flex-wrap gap-2">
+          {(items ?? []).map((item) => {
+            const state = syncing.has(item.id) ? "syncing" : item.status === "active" ? "ok" : "broken";
+            return (
+              <li
+                key={item.id}
+                title={item.error_message ??
+                    (item.last_synced_at ? `Synced ${shortDate(item.last_synced_at)}` : "Never synced")}
+                className={cn(
+                  "flex items-center gap-2 rounded-full border bg-card py-1 pl-1.5 pr-3 text-sm",
+                  state === "broken" ? "border-destructive/50" : "border-border",
+                )}
+              >
+                <Logo item={item} />
+                <span className="font-medium">{item.institution_name ?? "Institution"}</span>
+                <span
+                  className={cn(
+                    "flex items-center gap-1 text-xs", state === "broken" ? "text-destructive" : "text-muted-foreground",
+                  )}
+                >
+                  <span className={cn("size-1.5 rounded-full", DOT[state])} />
+                  {state === "ok" ? (item.last_synced_at ? shortDate(item.last_synced_at) : "new") :
+                      state === "syncing" ? "syncing" : item.status.replace("_", " ")}
+                </span>
+                {state === "broken" ? <PlaidLinkButton itemId={item.item_id} label="Fix" /> : null}
               </li>
-            ))}
-          </ul>
-        </Card>
+            );
+          })}
+        </ul>
       ) : null}
+
+      {all.length === 0 ? (
+        <Section title="No accounts linked" empty="Use “Link account” to connect a bank, card or brokerage.">
+          {null}
+        </Section>
+      ) : null}
+
+      <div className="grid gap-4 xl:grid-cols-2 items-start">
+        {groups.map((g) => (
+          <Section key={g.title} title={g.title} hint={money(sum(g.kinds))}>
+            <ul className="divide-y divide-border">
+              {g.rows.map((a) => {
+                const item = a.plaid_item_id ? itemById.get(a.plaid_item_id) : undefined;
+                const label = (a.card_id && cardName.get(a.card_id)) || a.name;
+                const detail = a.kind === "credit" && a.credit_limit ? `of ${moneyCompact(a.credit_limit)} limit` :
+                    a.kind === "depository" && a.available_balance !== null ?
+                    `${money(a.available_balance)} available` : null;
+                return (
+                  <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Logo item={item} />
+                      <p className="truncate">
+                        <span className="font-medium">{label}</span>
+                        <span className="text-muted-foreground">
+                          {" · "}{a.institution_name}{a.mask ? ` ••${a.mask}` : ""}{a.source === "csv" ? " · CSV" : ""}
+                        </span>
+                      </p>
+                    </div>
+                    <p className="tabular-nums shrink-0 text-right">
+                      {detail ? <span className="hidden sm:inline text-xs text-muted-foreground mr-2">{detail}</span> : null}
+                      <span className="font-medium">{money(a.current_balance)}</span>
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+        ))}
+      </div>
     </div>
   );
 }

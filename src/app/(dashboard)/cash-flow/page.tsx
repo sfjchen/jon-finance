@@ -33,7 +33,7 @@ function txnHref(month: string, category?: string | null, merchant?: string): st
 }
 
 const ROW = "grid grid-cols-[1fr_5.5rem] sm:grid-cols-[1fr_6rem_8rem_9rem] items-center gap-3 px-4 py-2 text-sm";
-const DRIFT = "text-[10px] rounded border border-amber-500/60 px-1 text-amber-700 dark:text-amber-400";
+const DRIFT = "text-[10px] rounded border border-warn/60 px-1 text-warn";
 const NAV = "inline-flex size-7 items-center justify-center rounded-md border border-border hover:bg-muted/60";
 
 /** Returns a share clamped to 0-100 for a bar width. */
@@ -66,9 +66,11 @@ export default async function CashFlowPage({ searchParams }: PageProps<"/cash-fl
   const params = await searchParams;
   const raw = Array.isArray(params.month) ? params.month[0] : params.month;
   const now = thisMonth();
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(raw ?? "") ? (raw as string) : now;
+  const picked = /^\d{4}-(0[1-9]|1[0-2])$/.test(raw ?? "") ? (raw as string) : null;
   const { supabase } = await requireOwner();
-  const rows = await loadLedger(supabase, `${shiftMonth(month, -12)}-01`);
+  const rows = await loadLedger(supabase, `${shiftMonth(picked ?? now, -13)}-01`);
+  // In a month's first days nothing has posted yet, so the page opens on last month instead of zeros.
+  const month = picked ?? (rows.some((r) => r.posted_date.startsWith(now)) ? now : shiftMonth(now, -1));
 
   const tot = monthTotals(rows, month);
   const { lines, total } = breakdown(rows, month);

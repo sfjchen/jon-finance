@@ -34,8 +34,8 @@ function Chg({ d, pct }: { d: number | null; pct: number | null }) {
   return (
     <span
       className={cn(
-        "tabular-nums", d > 0.5 && "text-rose-700 dark:text-rose-400",
-        d < -0.5 && "text-emerald-700 dark:text-emerald-400",
+        "tabular-nums", d > 0.5 && "text-down",
+        d < -0.5 && "text-up",
       )}
     >
       {moneyDelta(d)}{pct === null ? "" : ` (${percentDelta(pct)})`}

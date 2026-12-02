@@ -94,7 +94,7 @@ export default async function RecurringPage() {
                   <div className="flex items-center gap-2">
                     <span className="truncate"><Merchant s={s} /></span>
                     {s.creep ? (
-                      <Badge variant="outline" className="text-rose-700 dark:text-rose-400">
+                      <Badge variant="outline" className="text-down">
                         Price up from {money(s.prior)}
                       </Badge>
                     ) : null}

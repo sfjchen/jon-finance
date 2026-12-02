@@ -13,7 +13,7 @@ export function Amount({ value, className, signed = true, muted = false }: { val
     <span
       className={cn(
         "tabular-nums",
-        !muted && positive && signed && "text-emerald-700 dark:text-emerald-400",
+        !muted && positive && signed && "text-up",
         !muted && negative && signed && "text-foreground",
         muted && "text-muted-foreground",
         className,
@@ -29,7 +29,7 @@ export function Delta({ value, className }: { value: number | null | undefined; 
   const up = v !== null && v > 0;
   const down = v !== null && v < 0;
   return (
-    <span className={cn("tabular-nums inline-flex items-center gap-0.5", up && "text-emerald-700 dark:text-emerald-400", down && "text-rose-700 dark:text-rose-400", className)}>
+    <span className={cn("tabular-nums inline-flex items-center gap-0.5", up && "text-up", down && "text-down", className)}>
       {up ? "▲" : down ? "▼" : ""} {v === null ? "—" : moneyDelta(v)}
     </span>
   );

@@ -23,8 +23,8 @@ export function LookOffCard({ findings, max = 5 }: { findings: Finding[]; max?: 
         <p className="mt-3 text-sm text-muted-foreground">Nothing unusual in the last 45 days.</p>
       ) : (
         <ul className="mt-3 divide-y divide-border">
-          {findings.slice(0, max).map((f) => (
-            <li key={`${f.kind}-${f.href}-${f.title}`}>
+          {findings.slice(0, max).map((f, i) => (
+            <li key={`${i}-${f.href}`}>
               <Link
                 href={f.href}
                 className="flex items-center justify-between gap-3 py-2 hover:bg-muted/50 -mx-2 px-2 rounded-md"

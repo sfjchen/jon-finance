@@ -202,7 +202,7 @@ function CategoryPicker({ row, category, categories, onChange, onToggleTransfer 
         <button type="button" className={cn("flex w-full items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-muted/60 text-left", pending && "opacity-60")}>
           <span className="flex items-center gap-1.5 min-w-0">
             {row.is_transfer ? <Badge variant="secondary" className="text-[10px]">transfer</Badge> : <CategoryBadge name={category?.name} color={category?.color} />}
-            {row.needs_review ? <Badge variant="outline" className="text-[10px] border-amber-500/60 text-amber-700 dark:text-amber-400">review</Badge> : null}
+            {row.needs_review ? <Badge variant="outline" className="text-[10px] border-warn/60 text-warn">review</Badge> : null}
           </span>
           <span className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">{sourceLabel}<ChevronsUpDown className="size-3" /></span>
         </button>

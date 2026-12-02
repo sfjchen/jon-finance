@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Cards" };
 
 const WINDOW_DAYS = 90;
-const FLAG = "text-rose-700 dark:text-rose-400";
+const FLAG = "text-down";
 
 /** Formats a reward rate as a percent without trailing zeros: 0.05 becomes "5%", 0.015 becomes "1.5%". */
 function pct(r: number): string {
@@ -184,7 +184,7 @@ export default async function CardsPage() {
                     <TableCell
                       key={c.id}
                       className={`text-right tabular-nums ${
-                        r.best === c.id ? "font-semibold bg-emerald-600/10" : "text-muted-foreground"}`}
+                        r.best === c.id ? "font-semibold bg-up/10" : "text-muted-foreground"}`}
                     >
                       {pct(r.rates[c.id] ?? 0)}
                     </TableCell>

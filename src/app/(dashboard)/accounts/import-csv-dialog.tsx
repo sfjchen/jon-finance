@@ -120,7 +120,7 @@ export function ImportCsvDialog({ accounts }: { accounts: AccountOpt[] }) {
                       {IMPORTERS.map((imp) => <SelectItem key={imp.id} value={imp.id}>{imp.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  {!s.detected ? <span className="text-xs text-amber-600">not detected</span> : null}
+                  {!s.detected ? <span className="text-xs text-warn">not detected</span> : null}
                 </li>
               ))}
             </ul>

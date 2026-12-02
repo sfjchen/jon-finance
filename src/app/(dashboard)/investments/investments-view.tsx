@@ -118,7 +118,7 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
                       {p.price === null ? "—" : money(p.price)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{money(p.value)}</TableCell>
-                    <TableCell className={`text-right tabular-nums ${over ? "text-rose-700 dark:text-rose-400" : ""}`}>
+                    <TableCell className={`text-right tabular-nums ${over ? "text-down" : ""}`}>
                       {over ? "▲ " : ""}{(p.share * 100).toFixed(1)}%
                     </TableCell>
                     <TableCell className="text-right">

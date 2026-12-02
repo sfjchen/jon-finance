@@ -7,7 +7,7 @@ export default async function DashboardLayout({ children }: LayoutProps<"/">) {
     <div className="flex min-h-screen">
       <AppSidebar email={user.email ?? ""} />
       <main className="flex-1 min-w-0 pb-20 md:pb-0">
-        <div className="mx-auto w-full max-w-[1280px] px-4 py-6 md:px-8 md:py-8">{children}</div>
+        <div className="mx-auto w-full max-w-[1280px] px-4 py-5 md:px-8 md:py-6">{children}</div>
       </main>
     </div>
   );

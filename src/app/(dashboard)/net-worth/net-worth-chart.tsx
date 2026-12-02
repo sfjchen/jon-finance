@@ -12,9 +12,9 @@ import { money, moneyCompact, shortDate } from "@/lib/format";
 import type { NwPoint } from "@/lib/analytics/net-worth";
 
 const CONFIG = {
-  net: { label: "Net worth", color: "#4f46e5" },
-  assets: { label: "Assets", color: "#2f7d57" },
-  liabilities: { label: "Liabilities", color: "#b54a3a" },
+  net: { label: "Net worth", color: "var(--chart-2)" },
+  assets: { label: "Assets", color: "var(--up)" },
+  liabilities: { label: "Liabilities", color: "var(--down)" },
 } satisfies ChartConfig;
 
 /** Renders the history chart, or a short note when there are fewer than 2 daily points to draw. */

@@ -10,7 +10,7 @@ export function Sparkline({ points, width = 160, height = 40, className }: { poi
   const up = points[points.length - 1]! >= points[0]!;
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={className} aria-hidden>
-      <path d={d} fill="none" stroke={up ? "#2f7d57" : "#b54a3a"} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+      <path d={d} fill="none" stroke={up ? "var(--up)" : "var(--down)"} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
 }

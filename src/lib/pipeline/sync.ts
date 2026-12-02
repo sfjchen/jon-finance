@@ -46,12 +46,19 @@ function accountKind(type: AccountBase["type"]): Enums<"account_kind"> {
 /** Upsert accounts from a Plaid accounts array and write today's balance snapshot. Returns plaid_account_id → uuid. */
 export async function upsertAccounts(db: AdminClient, item: Item, accounts: AccountBase[]): Promise<Map<string, string>> {
   const today = isoDate();
+  // Some banks (Chase) name every card "CREDIT CARD"; the reward card's name, else the official name, says which.
+  const { data: cards } = await db.from("cards").select("id, name");
+  const naming = (a: AccountBase) => {
+    if (!/^(credit card|checking|savings)$/i.test(a.name.trim())) return a.name;
+    const cardId = a.type === "credit" ? guessCardId(item.institution_name ?? "", a.name, a.official_name ?? null) : null;
+    return cards?.find((c) => c.id === cardId)?.name ?? a.official_name ?? a.name;
+  };
   const rows: TablesInsert<"accounts">[] = accounts.map((a) => ({
     source: "plaid",
     plaid_item_id: item.id,
     plaid_account_id: a.account_id,
     institution_name: item.institution_name ?? "Unknown",
-    name: a.name,
+    name: naming(a),
     official_name: a.official_name ?? null,
     mask: a.mask ?? null,
     kind: accountKind(a.type),
