@@ -20,7 +20,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       <div className="w-full max-w-sm space-y-6">
         <div className="space-y-1">
           <h1 className="text-xl font-semibold tracking-tight">personal-finance</h1>
-          <p className="text-sm text-muted-foreground">Private. Read-only. One allowed email.</p>
+          <p className="text-sm text-muted-foreground">Private. Read-only. Only allowed emails can sign in.</p>
         </div>
         <LoginForm next={next} error={error} />
       </div>

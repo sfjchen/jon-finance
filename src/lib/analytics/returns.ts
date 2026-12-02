@@ -139,6 +139,20 @@ export function priceOn(m: Map<string, number> | undefined, d: string): number |
 const isSplit = (t: InvTx) => t.type === "transfer" && t.subtype === "split";
 
 /**
+ * Returns the shares a row actually moved, signed like its `quantity` (null when it has none). A broker can report
+ * the order size as `quantity` when only part of it filled (seen: 24 shares at $83 with $166 of cash, a fill of 2).
+ * The cash is what moved, so a buy or sell whose quantity is over 10% away from amount / price counts amount / price
+ * shares. A ratio of 100 is an option contract and keeps its quantity.
+ */
+export function filledQty(t: Pick<InvTx, "type" | "quantity" | "price"> & { amount: number | null }): number | null {
+  if (t.quantity === null) return null;
+  const q0 = Math.abs(t.quantity), paid = t.price ? Math.abs(t.amount ?? 0) / t.price : 0;
+  const off = q0 > EPS && paid > EPS && (t.type === "buy" || t.type === "sell") &&
+      Math.abs(paid / q0 - 1) > 0.1 && Math.abs(paid / q0 - 100) > 2;
+  return off ? Math.sign(t.quantity) * paid : t.quantity;
+}
+
+/**
  * Walks the transactions backward from the current holdings and returns the shares of each security at the close
  * of every date from `start` to `end`, in the units of the current holdings. A split row changes no count; it
  * scales the quantities of the rows before it by the split ratio (rows on its day count as after it). Rows after
@@ -157,13 +171,7 @@ export function positionsOverTime(hold: HoldQ[], txns: InvTx[], start: string, e
     for (const t of [...rows.filter((x) => !isSplit(x)), ...rows.filter(isSplit)]) {
       const k = t.ticker!;
       const f = fac.get(k) ?? 1;
-      // A broker can report the order size as `quantity` when only part of it filled (seen: 24 shares at $83 with
-      // $166 of cash, a fill of 2). The cash is what moved, so a buy or sell whose quantity is over 10% away from
-      // amount / price counts amount / price shares. A ratio of 100 is an option contract and is left alone.
-      const q0 = Math.abs(t.quantity ?? 0), paid = t.price ? Math.abs(t.amount) / t.price : 0;
-      const off = q0 > EPS && paid > EPS && (t.type === "buy" || t.type === "sell") &&
-          Math.abs(paid / q0 - 1) > 0.1 && Math.abs(paid / q0 - 100) > 2;
-      const q = off ? paid : q0;
+      const q = Math.abs(filledQty(t) ?? 0);
       if (isSplit(t)) {
         const after = (cur.get(k) ?? 0) / f;
         const before = after - (t.quantity ?? 0);

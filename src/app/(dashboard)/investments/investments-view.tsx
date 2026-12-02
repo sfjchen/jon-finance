@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { money, moneyCompact, percentDelta, shortDate } from "@/lib/format";
 import { CONCENTRATION_LIMIT, type Position, type Slice, type Totals } from "@/lib/analytics/investments";
 import { Section } from "@/components/section";
-import type { Perf, WindowKey } from "@/lib/analytics/returns";
+import { filledQty, type Perf, type WindowKey } from "@/lib/analytics/returns";
 import { PerformanceSection } from "./performance-section";
 
 export interface TxnRow {
@@ -38,8 +38,25 @@ export interface PanelData {
 }
 
 /** Formats a share quantity with up to 4 decimals. */
-function qty(n: number | null): string {
+export function qty(n: number | null): string {
   return n === null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+}
+
+/**
+ * Renders a transaction's share count as a right-aligned table cell: the shares the cash bought or sold, with the
+ * reported quantity in a muted line and a tooltip when it differs (an order size on a partial fill).
+ */
+export function QtyCell({ row }: { row: Parameters<typeof filledQty>[0] }) {
+  const fill = filledQty(row), off = fill !== row.quantity;
+  return (
+    <TableCell
+      className="text-right tabular-nums"
+      title={off ? `Reported ${qty(row.quantity)}, the cash paid for ${qty(fill)}` : undefined}
+    >
+      {qty(fill)}
+      {off && <span className="block text-xs text-muted-foreground">order {qty(row.quantity)}</span>}
+    </TableCell>
+  );
 }
 
 /** Renders one tab of the Investments page from its prepared data. */
@@ -176,7 +193,7 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
                       <Link href={`/investments/${encodeURIComponent(x.ticker)}`} className="hover:underline">{x.name}</Link>
                     ) : x.name}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{qty(x.quantity)}</TableCell>
+                  <QtyCell row={x} />
                   <TableCell className="text-right tabular-nums">{x.price === null ? "—" : money(x.price)}</TableCell>
                   <TableCell className="text-right"><Amount value={x.amount} /></TableCell>
                 </TableRow>

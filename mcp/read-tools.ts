@@ -16,6 +16,7 @@ import {
   breakdown as nwBreakdown, buckets, changeSince, emergencyMonths, essentialMonthly, rebuildHistory, shiftDays,
 } from "@/lib/analytics/net-worth";
 import { addDays, detectRecurring, HISTORY_DAYS as RECURRING_DAYS } from "@/lib/analytics/recurring";
+import { filledQty } from "@/lib/analytics/returns";
 import { stockStats, type Closes } from "@/lib/analytics/stock";
 import {
   buildRanks, cardStatus, parseProgram, rewardLeak, toPurchases, whichCard, type RewardCard,
@@ -256,7 +257,7 @@ export function registerReadTools(server: McpServer, ctx: Ctx): void {
         })),
         recent: tx.map((x) => ({
           date: x.date, type: x.type, security: secs.get(x.security_id ?? "")?.ticker ?? x.name,
-          quantity: x.quantity, price: x.price, amount: x.amount,
+          quantity: filledQty(x), price: x.price, amount: x.amount,
         })),
       };
     }));
@@ -321,7 +322,7 @@ export function registerReadTools(server: McpServer, ctx: Ctx): void {
       range_52w: { high: quote?.hi52 ?? st.hi52, low: quote?.lo52 ?? st.lo52 },
       max_drawdown: st.maxDD, current_drawdown: st.curDD, volatility: st.vol, beta: st.beta, correlation: st.corr,
       trades: trades.map((x) => ({
-        date: x.date, side: x.type, quantity: x.quantity, price: x.price, amount: x.amount,
+        date: x.date, side: x.type, quantity: filledQty(x), price: x.price, amount: x.amount,
       })),
       notes: mine.map((n) => ({ stance: n.stance, title: n.title, body: n.body, as_of: n.as_of, source: n.source })),
       filings: sec.filings,

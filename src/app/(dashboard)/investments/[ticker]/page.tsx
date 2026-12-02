@@ -9,7 +9,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { requireOwner } from "@/lib/auth";
 import { liveQuote } from "@/lib/pipeline/prices";
 import { recentFilings } from "@/lib/pipeline/edgar";
-import { addDays } from "@/lib/analytics/returns";
+import { addDays, filledQty } from "@/lib/analytics/returns";
 import { buildPositions } from "@/lib/analytics/investments";
 import { stockStats, type Closes, type Trade } from "@/lib/analytics/stock";
 import { isoDate, longDate, money, percentDelta, shortDate } from "@/lib/format";
@@ -18,6 +18,7 @@ import { Amount, Delta } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
 import { Section } from "@/components/section";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { QtyCell, qty } from "../investments-view";
 import { BENCHMARK, loadPortfolio, loadPrices } from "../load";
 import { Notes, StanceChip } from "./notes";
 import { PriceChart } from "./price-chart";
@@ -28,9 +29,6 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: PageProps<"/investments/[ticker]">) {
   return { title: decodeURIComponent((await params).ticker).toUpperCase() };
 }
-
-/** Formats a share quantity with up to 4 decimals. */
-const qty = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 4 }));
 
 /**
  * Turns a ticker's stored closes (loaded in date order) into a list, with today's live price appended when it is
@@ -70,7 +68,7 @@ export default async function StockPage({ params }: PageProps<"/investments/[tic
   const byAcct = pf.held.filter((h) => ids.has(h.security_id) && h.quantity !== 0);
   const txns = pf.txns.filter((x) => x.security_id && ids.has(x.security_id)).reverse();
   const trades: Trade[] = txns.filter((x) => (x.type === "buy" || x.type === "sell") && x.quantity)
-    .map((x) => ({ date: x.date, side: x.type as Trade["side"], quantity: x.quantity!, price: x.price }));
+    .map((x) => ({ date: x.date, side: x.type as Trade["side"], quantity: filledQty(x)!, price: x.price }));
 
   const name = quote?.name ?? [...pf.secs.values()].find((s) => ids.has(s.id))?.name ?? ticker;
   const last = st.last?.close ?? pos?.price ?? null;
@@ -180,7 +178,7 @@ export default async function StockPage({ params }: PageProps<"/investments/[tic
                     <TableCell className="max-w-40 truncate text-muted-foreground">
                       {acctName.get(x.account_id)}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{qty(x.quantity)}</TableCell>
+                    <QtyCell row={x} />
                     <TableCell className="text-right tabular-nums">
                       {x.price === null ? "—" : money(x.price)}
                     </TableCell>

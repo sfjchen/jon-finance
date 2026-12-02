@@ -9,8 +9,8 @@
  */
 import assert from "node:assert/strict";
 import {
-  addDays, benchmarkReplay, dateRange, externalFlows, performance, portfolioSeries, positionsOverTime, priceOn,
-  sumByDate, twr, xirr, type InvTx, type PriceMap,
+  addDays, benchmarkReplay, dateRange, externalFlows, filledQty, performance, portfolioSeries, positionsOverTime,
+  priceOn, sumByDate, twr, xirr, type InvTx, type PriceMap,
 } from "../src/lib/analytics/returns";
 import { parseYahoo } from "../src/lib/pipeline/prices";
 
@@ -72,6 +72,12 @@ const part = positionsOverTime([{ ticker: "AAA", quantity: 102 }, { ticker: "OPT
 ], "2026-02-09", "2026-02-10");
 assert.equal(part.get("2026-02-09")?.get("AAA"), 100, "the cash decides the shares of a partial fill");
 assert.equal(part.get("2026-02-09")?.get("OPT"), 0, "an option contract keeps its quantity");
+// The displayed quantity of each row: the fill for the partial buy and a partial sell, the reported quantity otherwise.
+assert.equal(filledQty(tx("2026-02-10", "buy", "AAA", 24, 83, "buy", -166)), 2, "a partial buy shows its fill");
+assert.equal(filledQty(tx("2026-02-10", "sell", "AAA", -24, 83, "sell", 166)), -2, "a partial sell keeps its sign");
+assert.equal(filledQty(tx("2026-02-10", "buy", "AAA", 24, 83)), 24, "a full fill shows its quantity");
+assert.equal(filledQty(tx("2026-02-10", "buy", "OPT", 1, 2.5, "buy", -250)), 1, "an option shows its contracts");
+assert.equal(filledQty(tx("2026-02-10", "cash", null, null, null, null, 50)), null, "a row without shares shows none");
 
 // Cash and fee rows never move shares, even with a quantity. A 2:1 split on 01-20 (10 raw shares become 20)
 // doubles the 5-share buy of 01-10 into today's units.
