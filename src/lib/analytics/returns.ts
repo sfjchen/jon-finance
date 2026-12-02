@@ -28,6 +28,12 @@
  *
  * The TWR applies each flow at the start of its day, valued at the previous close, so a sub-period return is
  * exactly the price move on the shares held. Closes are split-adjusted and not dividend-adjusted (see `prices.ts`).
+ *
+ * Unpriced securities, per window. A security held in the window with no close in it (a private share) is left out:
+ * its positions and its flows, so the portfolio and the benchmark cover the priced securities only, and `excluded`
+ * lists it with its share of current value. A security whose first close falls after the window start (a recent
+ * IPO) counts from that close: it joins as a contribution of its shares x that close, and its earlier positions
+ * and flows are dropped, so no price is invented. A gap after the first close still makes the window unavailable.
  */
 
 export type Res<T> = ({ ok: true } & T) | { ok: false; reason: string };
@@ -41,6 +47,14 @@ export type QtyByDate = Map<string, Map<string, number>>;
 export interface HoldQ {
   ticker: string;
   quantity: number;
+  /** Current market value, for the share of value an excluded security represents. 0 when missing. */
+  value?: number;
+}
+
+/** A security left out of a window for having no close in it, with its share of current value. */
+export interface Excluded {
+  ticker: string;
+  share: number;
 }
 
 export interface InvTx {
@@ -81,6 +95,7 @@ export interface Perf {
   bXirr: XirrRes;
   dTwr: Res<{ value: number }>;
   dXirr: Res<{ value: number }>;
+  excluded: Excluded[];
   notes: string[];
 }
 
@@ -337,7 +352,8 @@ function diff(a: Res<{ value: number }>, b: Res<{ value: number }>): Res<{ value
 
 /**
  * Computes the YTD, 1Y and all-available performance of a set of holdings against a benchmark ticker.
- * `today` ends every window. Windows starting before the transaction history are unavailable.
+ * `today` ends every window. Windows starting before the transaction history are unavailable. "All available"
+ * starts at the earliest close of any held security; securities priced later join through the late-close rule.
  */
 export function performance(inp: {
   hold: HoldQ[]; txns: InvTx[]; prices: PriceMap; bench: string; flat: Set<string>; today: string;
@@ -345,47 +361,77 @@ export function performance(inp: {
   const { hold, txns, prices, bench, flat, today } = inp;
   const first = txns.reduce<string | null>((m, t) => (m === null || t.date < m ? t.date : m), null);
   const held = hold.filter((h) => !flat.has(h.ticker) && Math.abs(h.quantity) > EPS);
-  const firstPx = held.map((h) => [...(prices.get(h.ticker)?.keys() ?? [])].sort()[0] ?? "").sort().pop() ?? "";
+  const firstPx = held.flatMap((h) => [...(prices.get(h.ticker)?.keys() ?? [])].sort().slice(0, 1)).sort()[0] ?? "";
   const starts: Record<WindowKey, string> = {
     ytd: `${Number(today.slice(0, 4)) - 1}-12-31`,
     "1y": addDays(today, -365),
     all: [first ? addDays(first, -1) : "", firstPx].sort().pop() || today,
   };
   const priceAt = (t: string, d: string) => (flat.has(t) ? 1 : priceOn(prices.get(t), d));
-  const { flows, income, skipped } = externalFlows(txns, priceAt);
+  const total = hold.reduce((s, h) => s + (h.value ?? 0), 0);
   const tv = (r: TwrRes): Res<{ value: number }> => (r.ok ? { ok: true, value: r.cumulative } : r);
   const xv = (r: XirrRes): Res<{ value: number }> => (r.ok ? { ok: true, value: r.rate } : r);
   const out = {} as Record<WindowKey, Perf>;
   for (const k of Object.keys(starts) as WindowKey[]) {
     const start = starts[k];
-    const no = (reason: string): Perf => {
+    const no = (reason: string, excluded: Excluded[] = []): Perf => {
       const r = { ok: false, reason } as const;
-      return { start, end: today, twr: r, xirr: r, bTwr: r, bXirr: r, dTwr: r, dXirr: r, notes: [] };
+      return { start, end: today, twr: r, xirr: r, bTwr: r, bXirr: r, dTwr: r, dXirr: r, excluded, notes: [] };
     };
     const early = hold.length === 0 ? "no holdings"
       : daysBetween(start, today) < MIN_DAYS ? `fewer than ${MIN_DAYS} days of data`
       : first && start < addDays(first, -1) ? `transaction history starts ${first}` : null;
-    const s = early ? null : portfolioSeries(
-      positionsOverTime(hold, txns, start, today), dateRange(start, today), prices, flat, sumByDate(income));
-    if (early) out[k] = no(early);
-    else if (!s?.ok) out[k] = no(s?.reason ?? "unavailable");
-    else {
-      const v0 = s.days[0]!.value;
-      const v1 = s.days[s.days.length - 1]!.value;
-      const rep = benchmarkReplay(flows, v0, start, today, bench, prices.get(bench) ?? new Map());
-      const bt: TwrRes = rep.ok ? rep.twr : rep;
-      const bx: XirrRes = rep.ok ? rep.xirr : rep;
-      const pt = twr(s.days);
-      const px = xirr(windowFlows(flows, v0, v1, start, today));
-      out[k] = {
-        start, end: today, twr: pt, xirr: px, bTwr: bt, bXirr: bx,
-        dTwr: diff(tv(pt), tv(bt)), dXirr: diff(xv(px), xv(bx)),
-        notes: [
-          ...(skipped ? [`${skipped} in-kind transfer(s) without a price left out of the flows`] : []),
-          ...(first ? [] : ["no transaction history, so share counts are assumed unchanged"]),
-        ],
-      };
+    if (early) {
+      out[k] = no(early);
+      continue;
     }
+    const dates = dateRange(start, today);
+    const qty = positionsOverTime(hold, txns, start, today);
+    // Sorts each security held in the window: no close in it (excluded), first close after the start (cut), or
+    // priced from the start.
+    const ex = new Set<string>();
+    const cut = new Map<string, string>();
+    const seen = new Set([...qty.values()].flatMap((m) => [...m].filter(([, n]) => Math.abs(n) > EPS).map(([t]) => t)));
+    for (const t of seen) {
+      if (flat.has(t)) continue;
+      const f = dates.find((d) => priceOn(prices.get(t), d) !== null);
+      if (!f) ex.add(t);
+      else if (f > start) cut.set(t, f);
+    }
+    for (const [d, m] of qty) for (const t of m.keys()) if (ex.has(t) || d < (cut.get(t) ?? "")) m.delete(t);
+    const excluded = [...ex].sort().map((t) => ({
+      ticker: t,
+      share: total > EPS ? hold.filter((h) => h.ticker === t).reduce((s, h) => s + (h.value ?? 0), 0) / total : 0,
+    }));
+    if (ex.size && [...seen].every((t) => ex.has(t) || flat.has(t))) {
+      out[k] = no(`no price history for ${[...ex].sort().join(", ")}`, excluded);
+      continue;
+    }
+    const kept = txns.filter((t) => !t.ticker || !(ex.has(t.ticker) || t.date <= (cut.get(t.ticker) ?? "")));
+    const { flows, income, skipped } = externalFlows(kept, priceAt);
+    for (const [t, f] of cut) {
+      const n = qty.get(f)?.get(t) ?? 0;
+      if (Math.abs(n) > EPS) flows.push({ date: f, amount: n * (priceOn(prices.get(t), f) ?? 0) });
+    }
+    // The benchmark needs only the starting value and the flows, so a later gap in a holding cannot block it.
+    const s = portfolioSeries(qty, dates, prices, flat, sumByDate(income));
+    const s0 = portfolioSeries(qty, [start], prices, flat, new Map());
+    const rep = s0.ok
+      ? benchmarkReplay(flows, s0.days[0]!.value, start, today, bench, prices.get(bench) ?? new Map()) : s0;
+    const bt: TwrRes = rep.ok ? rep.twr : rep;
+    const bx: XirrRes = rep.ok ? rep.xirr : rep;
+    const pt: TwrRes = s.ok ? twr(s.days) : s;
+    const px: XirrRes = s.ok
+      ? xirr(windowFlows(flows, s.days[0]!.value, s.days[s.days.length - 1]!.value, start, today)) : s;
+    out[k] = {
+      start, end: today, twr: pt, xirr: px, bTwr: bt, bXirr: bx,
+      dTwr: diff(tv(pt), tv(bt)), dXirr: diff(xv(px), xv(bx)), excluded,
+      notes: [
+        ...[...cut].map(([t, f]) => `${t} counts from ${f}, its first close in the window`),
+        ...(skipped ? [`${skipped} in-kind transfer(s) without a price left out of the flows`] : []),
+        ...(first ? [] : ["no transaction history, so share counts are assumed unchanged"]),
+      ],
+    };
   }
   return out;
 }

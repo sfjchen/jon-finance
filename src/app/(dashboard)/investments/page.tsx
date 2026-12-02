@@ -72,16 +72,19 @@ export default async function InvestmentsPage() {
   const today = isoDate();
   const tickers = [...new Set([BENCHMARK, ...held.flat().map((h) => secs.get(h.security_id)?.ticker ?? "")])]
     .filter((t) => t && !flat.has(t));
-  // Refreshes closes at most once a day (and when a new ticker appears). Never breaks the page.
+  // Refreshes closes at most once a day (and when a new ticker appears), and tickers the source has no data for at
+  // most once a week (`missing`, ticker -> day checked). Never breaks the page.
   try {
     const admin = createAdminClient();
     const { data: g } = await admin.from("analytics_cache").select("payload").eq("key", "prices_refreshed")
       .maybeSingle();
-    const prev = g?.payload as { day?: string; tickers?: string[] } | null | undefined;
+    const prev = g?.payload as
+        { day?: string; tickers?: string[]; missing?: Record<string, string> } | null | undefined;
     if (prev?.day !== today || tickers.some((t) => !prev?.tickers?.includes(t))) {
-      await refreshPrices(admin, tickers);
-      await admin.from("analytics_cache")
-        .upsert({ key: "prices_refreshed", payload: { day: today, tickers } as unknown as NonNullable<Json> });
+      const { missing } = await refreshPrices(admin, tickers, prev?.missing);
+      await admin.from("analytics_cache").upsert({
+        key: "prices_refreshed", payload: { day: today, tickers, missing } as unknown as NonNullable<Json>,
+      });
     }
   } catch {
     // Prices stay as stored; the Performance section shows why a number is unavailable.
@@ -120,7 +123,7 @@ export default async function InvestmentsPage() {
       }));
       const perf = performance({
         hold: positions.filter((p) => p.quantity !== 0)
-          .map((p) => ({ ticker: p.ticker || p.name, quantity: p.quantity })),
+          .map((p) => ({ ticker: p.ticker || p.name, quantity: p.quantity, value: p.value })),
         txns, prices, bench: BENCHMARK, flat, today,
       });
       const panel: PanelData = {

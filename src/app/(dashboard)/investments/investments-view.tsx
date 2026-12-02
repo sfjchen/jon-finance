@@ -85,7 +85,7 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
               <li key={s.label} className="grid grid-cols-[8rem_1fr_9rem] items-center gap-3 text-sm">
                 <span className="capitalize truncate">{s.label.replaceAll("_", " ")}</span>
                 <span className="h-2 rounded-full bg-muted overflow-hidden">
-                  <span className="block h-full bg-indigo-500/80" style={{ width: `${(s.share * 100).toFixed(1)}%` }} />
+                  <span className="block h-full bg-chart-1" style={{ width: `${(s.share * 100).toFixed(1)}%` }} />
                 </span>
                 <span className="text-right tabular-nums">
                   {money(s.value)} <span className="text-muted-foreground">{(s.share * 100).toFixed(1)}%</span>

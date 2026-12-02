@@ -1,7 +1,8 @@
 /**
  * Performance section of the Investments page: time-weighted return (TWR), money-weighted return (XIRR), the same
  * two for a benchmark that received the same dated contributions, and the difference, for YTD, 1Y and all
- * available history. A number that cannot be computed shows "Unavailable" with the reason.
+ * available history. A number that cannot be computed shows "Unavailable" with the reason. Securities without a
+ * public price are named with their share of value, and a caution chip marks numbers that cover under half of it.
  */
 import { KpiTile } from "@/components/kpi-tile";
 import { Section } from "@/components/section";
@@ -49,9 +50,23 @@ export function PerformanceSection({ perf, bench }: { perf: Record<WindowKey, Pe
           const p = perf[k];
           const ann = (r: TwrRes) =>
             (r.ok && r.annualized !== null ? `${percentDelta(r.annualized)} a year` : undefined);
+          const exShare = p.excluded.reduce((s, x) => s + x.share, 0);
           return (
             <TabsContent key={k} value={k} className="space-y-3">
               <p className="text-xs text-muted-foreground">{longDate(p.start)} to {longDate(p.end)}</p>
+              {p.excluded.length ? (
+                <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>
+                    Excludes {p.excluded.map((x) => `${x.ticker} (${Math.round(x.share * 100)}% of value)`).join(", ")}:
+                    no public price
+                  </span>
+                  {exShare > 0.5 && (p.twr.ok || p.xirr.ok) ? (
+                    <span className="rounded-full border border-warn/40 px-2 py-0.5 text-warn">
+                      covers a minority of the portfolio
+                    </span>
+                  ) : null}
+                </p>
+              ) : null}
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
                 <RetTile label="TWR" r={tv(p.twr)} sub={ann(p.twr) ?? "ignores contribution timing"} />
                 <RetTile label="XIRR (annual)" r={xv(p.xirr)} sub="weights when money went in" />

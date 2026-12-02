@@ -2,8 +2,9 @@
  * Performance math tests on synthetic data with hand-checked expected values: positions walked back through
  * buys, sells and transfers, the daily value series, TWR (a buy held through a price change, a mid-window
  * contribution, a full sell, a cash and a reinvested dividend), XIRR against closed forms, the benchmark
- * replay and every "unavailable" reason. Also covers split rows, cash and fee rows that carry a quantity, and the
- * Yahoo chart parser on a hand-written fixture.
+ * replay and every "unavailable" reason. Also covers split rows, cash and fee rows that carry a quantity, unpriced
+ * holdings (excluded with their share of value), a holding whose first close is late, and the Yahoo chart parser on
+ * a hand-written fixture.
  * Usage: npx tsx scripts/test-returns.ts
  */
 import assert from "node:assert/strict";
@@ -210,12 +211,60 @@ const flatOnly = portfolioSeries(hold(10), d60, new Map(), new Set(["AAA"]), new
 assert.equal(flatOnly.ok, true, "flat tickers need no prices");
 assert.deepEqual(twr(s1.ok ? s1.days.slice(0, 20) : []), { ok: false, reason: "fewer than 30 days of data" });
 const gap = performance({
-  hold: [{ ticker: "ZZZ", quantity: 1 }], bench: "SPY", flat: NO_FLAT, today: "2026-03-01",
+  hold: [{ ticker: "ZZZ", quantity: 1, value: 10 }], bench: "SPY", flat: NO_FLAT, today: "2026-03-01",
   txns: [tx("2026-01-01", "buy", "ZZZ", 1, 10)],
   prices: new Map([["SPY", series("2025-12-01", "2026-03-01", () => 400)]]),
 });
-assert.deepEqual(gap.all.twr, { ok: false, reason: "no price history for ZZZ" });
+assert.deepEqual(gap.all.twr, { ok: false, reason: "no price history for ZZZ" }, "every holding unpriced");
+assert.deepEqual(gap.all.bTwr, { ok: false, reason: "no price history for ZZZ" });
 assert.deepEqual(gap.all.dTwr, { ok: false, reason: "no price history for ZZZ" });
+assert.deepEqual(gap.all.excluded, [{ ticker: "ZZZ", share: 1 }]);
+
+// An unpriced holding (a private share) among priced ones: its positions and flows are left out, so every number
+// equals the priced-only portfolio's, and it is listed with its share of current value.
+const pAB: PriceMap = new Map([["AAA", series("2025-12-01", "2026-03-01", (d) => (d >= "2026-01-31" ? 110 : 100))],
+  ["SPY", series("2025-12-01", "2026-03-01", (d) => (d >= "2026-01-31" ? 420 : 400))]]);
+const aTx = [tx("2026-01-01", "buy", "AAA", 10, 100), tx("2026-01-30", "buy", "AAA", 90, 100)];
+const aHold = { ticker: "AAA", quantity: 100, value: 11000 };
+const base = { bench: "SPY", flat: NO_FLAT, today: "2026-03-01" };
+const pOnly = performance({ ...base, hold: [aHold], txns: aTx, prices: pAB }).all;
+const withAnt = performance({
+  ...base, prices: pAB, hold: [aHold, { ticker: "ANT", quantity: 50, value: 10000 }],
+  txns: [...aTx, tx("2026-01-15", "buy", "ANT", 50, 150), tx("2026-02-20", "cash", "ANT", null, null, "dividend", 30)],
+}).all;
+assert.ok(pOnly.twr.ok && pOnly.xirr.ok && pOnly.bTwr.ok && pOnly.bXirr.ok);
+for (const f of ["twr", "xirr", "bTwr", "bXirr", "dTwr", "dXirr"] as const) {
+  assert.deepEqual(withAnt[f], pOnly[f], `${f} equals the priced-only portfolio`);
+}
+assert.deepEqual(withAnt.excluded, [{ ticker: "ANT", share: 10000 / 21000 }]);
+assert.deepEqual(pOnly.excluded, []);
+
+// The benchmark needs only its own closes and the flows: a 12-day gap in AAA makes the portfolio unavailable,
+// while SPY still gets +5%.
+const holed: PriceMap = new Map([...pAB, ["AAA", new Map([...pAB.get("AAA")!]
+  .filter(([d]) => d < "2026-02-01" || d > "2026-02-12"))]]);
+const hp = performance({ ...base, hold: [aHold], txns: aTx, prices: holed }).all;
+assert.deepEqual(hp.twr, { ok: false, reason: "no price for AAA on 2026-02-08" });
+near(hp.bTwr.ok ? hp.bTwr.cumulative : 0, 0.05, "benchmark TWR despite a portfolio gap");
+
+// Late first close (a recent IPO): BBB, bought 01-10, has closes from 02-01 only. It counts from 02-01 as a
+// contribution of 5 x 20 = 100, its earlier buy is dropped, and its move to 30 on 02-15 is the only return:
+// 1150 / 1100 - 1. XIRR solves -1000 on 01-01, -100 on 02-01, +1150 on 03-01.
+const lp: PriceMap = new Map([["AAA", series("2025-12-01", "2026-03-01", () => 100)],
+  ["BBB", series("2026-02-01", "2026-03-01", (d) => (d >= "2026-02-15" ? 30 : 20))],
+  ["SPY", series("2025-12-01", "2026-03-01", () => 400)]]);
+const ipo = performance({
+  ...base, prices: lp, hold: [{ ticker: "AAA", quantity: 10, value: 1000 }, { ticker: "BBB", quantity: 5, value: 150 }],
+  txns: [tx("2026-01-01", "buy", "AAA", 10, 100), tx("2026-01-10", "buy", "BBB", 5, 20)],
+}).all;
+assert.equal(ipo.start, "2025-12-31", "all starts at the earliest close, not the latest");
+near(ipo.twr.ok ? ipo.twr.cumulative : 0, 1150 / 1100 - 1, "late first close TWR");
+const ipoX = xirr([{ date: "2026-01-01", amount: -1000 }, { date: "2026-02-01", amount: -100 },
+  { date: "2026-03-01", amount: 1150 }]);
+near(ipo.xirr.ok ? ipo.xirr.rate : 0, ipoX.ok ? ipoX.rate : 1, "late first close XIRR");
+near(ipo.bTwr.ok ? ipo.bTwr.cumulative : 1, 0, "flat benchmark");
+assert.deepEqual(ipo.excluded, []);
+assert.deepEqual(ipo.notes, ["BBB counts from 2026-02-01, its first close in the window"]);
 const empty = performance({ hold: [], txns: [], prices: new Map(), bench: "SPY", flat: NO_FLAT, today: "2026-03-01" });
 assert.deepEqual(empty.ytd.twr, { ok: false, reason: "no holdings" });
 const noBench = benchmarkReplay([], 1000, "2026-01-01", "2026-03-02", "SPY", NONE);

@@ -12,15 +12,19 @@
  * withdrawals, reinvested ones as buys), so dividend-adjusted prices would count them twice. Splits rescale every
  * earlier close, so a response that reports a split inside the fetched dates triggers a refetch of the full
  * history, which overwrites the stored closes. The benchmark uses the same closes, so it is a price return.
+ *
+ * A ticker the source has no data for at all (a private share) is remembered in `missing` with the day it was
+ * checked, and asked again only after 7 days. The caller stores `missing` in its `analytics_cache` guard row.
  */
 import type { AdminClient } from "@/lib/supabase/admin";
-import { addDays } from "@/lib/analytics/returns";
+import { addDays, daysBetween } from "@/lib/analytics/returns";
 import { isoDate } from "@/lib/format";
 
 const HISTORY_DAYS = 2200;
 const TIMEOUT_MS = 10_000;
 const CHUNK = 500;
 const US_TICKER = /^[A-Z][A-Z0-9]{0,5}([.-][A-Z])?$/;
+const RETRY_DAYS = 7;
 
 export interface PriceRefresh {
   /** Rows written. */
@@ -28,6 +32,8 @@ export interface PriceRefresh {
   /** Tickers whose request failed (network, HTTP, blocked); a retry may work. */
   failed: string[];
   warnings: string[];
+  /** Tickers the source had no data for, with the day that was checked. */
+  missing: Record<string, string>;
 }
 
 /** The parts of Yahoo's chart response the loader reads. Every field is optional until checked. */
@@ -75,10 +81,14 @@ export function parseYahoo(body: string): { rows: Array<[string, number]>; split
 
 /**
  * Fetches and stores daily closes for the tickers. Skips symbols that are not plain US tickers, tickers already
- * stored through yesterday, and tickers Yahoo has no data for.
+ * stored through yesterday, and tickers in `missing` checked under 7 days ago. Returns `missing` updated: a
+ * full-history miss is added with today, a ticker that returns closes is removed.
  */
-export async function refreshPrices(db: AdminClient, tickers: string[]): Promise<PriceRefresh> {
-  const res: PriceRefresh = { fetched: 0, failed: [], warnings: [] };
+export async function refreshPrices(
+  db: AdminClient, tickers: string[], missing: Record<string, string> = {},
+): Promise<PriceRefresh> {
+  const res: PriceRefresh = { fetched: 0, failed: [], warnings: [], missing: { ...missing } };
+  const today = isoDate();
   try {
     const want = [...new Set(tickers.map((t) => t.trim().toUpperCase()))].filter((t) => {
       const ok = US_TICKER.test(t);
@@ -90,9 +100,10 @@ export async function refreshPrices(db: AdminClient, tickers: string[]): Promise
     if (error) throw new Error(error.message);
     const ids = new Map<string, string>();
     for (const s of secs ?? []) if (s.ticker && !ids.has(s.ticker)) ids.set(s.ticker, s.id);
-    const today = isoDate();
     const first = addDays(today, -HISTORY_DAYS);
     for (const t of want) {
+      const seen = res.missing[t];
+      if (seen && daysBetween(seen, today) < RETRY_DAYS) continue;
       if (!ids.has(t)) {
         const { data, error: e } = await db.from("securities").insert({ ticker: t, name: t, type: "etf" })
           .select("id").single();
@@ -125,7 +136,10 @@ export async function refreshPrices(db: AdminClient, tickers: string[]): Promise
           }
           if (parsed.rows.length === 0) {
             // A window of only weekend days or holidays is empty too; only a full-history miss is worth a warning.
-            if (from === first) res.warnings.push(`${t}: no data`);
+            if (from === first) {
+              res.warnings.push(`${t}: no data`);
+              res.missing[t] = today;
+            }
             break;
           }
           if (from > first && parsed.splits.some((d) => d >= from)) {
@@ -140,6 +154,7 @@ export async function refreshPrices(db: AdminClient, tickers: string[]): Promise
             if (e) throw new Error(e.message);
             res.fetched += Math.min(CHUNK, fresh.length - i);
           }
+          delete res.missing[t];
           break;
         }
       } catch (e) {
