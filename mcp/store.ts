@@ -130,7 +130,8 @@ export interface Store {
 
 const TXN_COLS = `id, account_id, posted_date, authorized_date, amount, raw_description, merchant_raw, merchant_norm,
   category_id, category_source, category_confidence, needs_review, plaid_pfc_primary, is_transfer, note:raw->>note,
-  type:raw->>type, counterparties:raw->counterparties, accounts!inner(institution_name, kind, name, mask)` as const;
+  type:raw->>type, original_description:raw->>original_description, counterparties:raw->counterparties,
+  accounts!inner(institution_name, kind, name, mask)` as const;
 
 /** Converts a nullable numeric column to a number or null. */
 function num(v: number | string | null): number | null {
@@ -148,11 +149,13 @@ export function supabaseStore(db: Db): Store {
   const liveTxns = () => db.from("transactions").select(TXN_COLS)
     .eq("pending", false).eq("is_excluded", false).is("superseded_by", null);
   type Raw = NonNullable<Awaited<ReturnType<typeof liveTxns>>["data"]>[number];
-  const toTxn = ({ accounts: a, note, type, counterparties, ...t }: Raw): TxnRow => ({
+  // Plaid's original description carries the quoted `Person "memo"` line of wallet rows synced before
+  // raw_description kept it; p2pOf reads it there, as the app does.
+  const toTxn = ({ accounts: a, note, type, original_description, counterparties, ...t }: Raw): TxnRow => ({
     ...t, amount: Number(t.amount), category_confidence: num(t.category_confidence),
     institution: a.institution_name, account_kind: a.kind,
     account: `${a.institution_name} · ${a.name}${a.mask ? ` ••${a.mask}` : ""}`,
-    raw: { note, type, counterparties },
+    raw: { note, type, original_description, counterparties },
   });
   return {
     accounts: async () => ok(await db.from("accounts").select(`id, name, institution_name, kind, subtype, mask,

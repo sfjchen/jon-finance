@@ -193,6 +193,18 @@ export function personStats(txns: MatchTxn[]): Map<string, PersonStats> {
   return out;
 }
 
+/**
+ * Returns `history` with each `filed` row in place of its stale copy (or appended when new) and the `gone` ids
+ * dropped. A sync loads its history once and refiles each Item's categorized rows into it, so the next Item's
+ * context sees a purchase the previous Item just filed as filed.
+ */
+export function refile(history: MatchTxn[], filed: MatchTxn[], gone: Set<string> = new Set()): MatchTxn[] {
+  const byId = new Map(filed.map((t) => [t.id, t]));
+  const kept = history.filter((t) => !gone.has(t.id)).map((t) => byId.get(t.id) ?? t);
+  const seen = new Set(kept.map((t) => t.id));
+  return [...kept, ...filed.filter((t) => !seen.has(t.id) && !gone.has(t.id))];
+}
+
 /** Builds the full context once per run, so every row's lookups are map reads. */
 export function buildContext(txns: MatchTxn[]): Context {
   return { byId: new Map(txns.map((t) => [t.id, t])), events: buildEvents(txns), people: personStats(txns) };

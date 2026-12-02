@@ -5,7 +5,7 @@
  * Usage: npx tsx scripts/test-context.ts
  */
 import assert from "node:assert/strict";
-import { buildContext, buildEvents, personStats, trusted } from "../src/lib/reimbursements/context";
+import { buildContext, buildEvents, personStats, refile, trusted } from "../src/lib/reimbursements/context";
 import {
   BULK, BULK_CONFIDENCE, calibrateCategories, calibrateLinks, fileGuess, guessP2P, learnP2P, linkKind,
   matchReimbursements, type ExistingLink,
@@ -255,5 +255,20 @@ assert.ok(suggestedLink.chips.some((c) => /^memo "lunch" fits Food and drink$/i.
   suggestedLink.chips.join(" | "));
 assert.ok(model.links.some((l) => l.state === "auto" && l.repaymentId === gotFirst.id),
   "auto links are listed to check");
+
+// ---- 1 learning load per sync run ---------------------------------------------------------------------
+// The run loads its history before Item 1 (the card) files a $120 dinner. Item 2 (Venmo) must still see the
+// dinner as food, or the 2 food paybacks lose their anchor.
+const filed = card("NOPA", 120, "2026-06-01", "FOOD_AND_DRINK_RESTAURANT");
+const stale = { ...filed, category_id: null, category_source: "none" };
+const p1 = venmo("Ann Lee", "dinner!", 45, "2026-06-02"), p2 = venmo("Bo Park", "food", 35, "2026-06-03");
+const dropped = card("REFUND CO", 5, "2026-06-01", "GENERAL_MERCHANDISE");
+const loaded = [stale, p1, dropped];
+assert.equal(buildEvents([...loaded, p2]).get(p1.id)?.anchor ?? null, null, "an unfiled purchase anchors nothing");
+const refiled = refile(loaded, [filed, p2], new Set([dropped.id]));
+assert.deepEqual(refiled.map((t) => t.id), [filed.id, p1.id, p2.id], "replaced in place, new appended, gone dropped");
+assert.equal(refiled[0], filed);
+assert.equal(buildEvents(refiled).get(p1.id)?.anchor, filed.id, "the next Item sees the purchase as filed");
+assert.equal(loaded[0], stale, "the loaded history is not changed in place");
 
 console.log("context: all checks passed");
