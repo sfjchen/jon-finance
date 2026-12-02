@@ -1,8 +1,10 @@
 /**
  * Home: net worth with its 30-day change and trend (the whole hero opens Net worth), the latest month's spending,
  * income and net against the month before, the review queue, 6 months of income and spending bars (each opens
- * that month's cash flow), the "Anything look off?" findings and the most recent transactions.
+ * that month's cash flow), the "Anything look off?" findings and the most recent transactions. The findings scan
+ * 400 days of ledger, so they stream in after the rest of the page.
  */
+import { Suspense } from "react";
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
 import { addDays } from "@/lib/analytics/recurring";
@@ -19,15 +21,28 @@ import { CategoryBadge } from "@/components/category-badge";
 import { LookOffCard } from "@/components/look-off-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export const dynamic = "force-dynamic";
 
-/** Loads balances, net-worth history, monthly totals, the review count, recent rows and findings in parallel. */
+/** Loads 400 days of ledger and bank health and renders the "Anything look off?" card. */
+async function LookOffs({ supabase, today }: { supabase: Awaited<ReturnType<typeof requireOwner>>["supabase"];
+  today: string }) {
+  const [{ data: items }, ledger] = await Promise.all([
+    supabase.from("plaid_items")
+      .select("institution_name, status, error_code, error_message, consent_expires_at, last_synced_at"),
+    loadLedger(supabase, addDays(today, -400)),
+  ]);
+  const unhealthy = (items ?? []).filter((i) => itemHealth(i)).map((i) => i.institution_name ?? "A bank");
+  return <LookOffCard findings={findLookOffs(ledger, today)} max={4} unhealthy={unhealthy} />;
+}
+
+/** Loads balances, net-worth history, monthly totals, the review count and recent rows in parallel. */
 export default async function HomePage() {
   const { supabase } = await requireOwner();
   const today = isoDate();
-  const [{ data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }, { data: items },
-    ledger] = await Promise.all([
+  const [{ data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }] =
+    await Promise.all([
       supabase.from("accounts").select("kind, current_balance").eq("is_active", true).eq("include_in_net_worth", true),
       supabase.from("v_net_worth_daily").select("as_of, net_worth").order("as_of", { ascending: false }).limit(400),
       supabase.from("v_monthly_cash_flow").select("month, income, spending").order("month", { ascending: false })
@@ -36,9 +51,6 @@ export default async function HomePage() {
       supabase.from("v_ledger")
         .select("id, posted_date, merchant_norm, amount, category_name, category_color")
         .order("posted_date", { ascending: false }).limit(5),
-      supabase.from("plaid_items")
-        .select("institution_name, status, error_code, error_message, consent_expires_at, last_synced_at"),
-      loadLedger(supabase, addDays(today, -400)),
     ]);
 
   const sum = (kinds: string[]) => (accounts ?? []).filter((a) => kinds.includes(a.kind))
@@ -60,8 +72,6 @@ export default async function HomePage() {
   const vsPrev = (a: number, b: number | undefined) => (b === undefined ? undefined
     : a === b ? `same as ${monthLabel(prev!.month)}`
     : `${moneyCompact(Math.abs(a - b))} ${a > b ? "more" : "less"} than ${monthLabel(prev!.month)}`);
-  const findings = findLookOffs(ledger, today);
-  const unhealthy = (items ?? []).filter((i) => itemHealth(i)).map((i) => i.institution_name ?? "A bank");
 
   return (
     <div className="space-y-4">
@@ -159,7 +169,9 @@ export default async function HomePage() {
           </div>
         </Card>
 
-        <LookOffCard findings={findings} max={4} unhealthy={unhealthy} />
+        <Suspense fallback={<Skeleton className="h-64 rounded-xl" />}>
+          <LookOffs supabase={supabase} today={today} />
+        </Suspense>
 
         <Card className="gap-0 p-4 shadow-none">
           <div className="flex items-baseline justify-between">
