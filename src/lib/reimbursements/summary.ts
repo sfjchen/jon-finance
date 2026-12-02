@@ -80,6 +80,16 @@ function cents(n: number): number {
 }
 
 /**
+ * Resolves a counterparty name through the owner's aliases (up to 5 hops), so a Venmo display name and a
+ * Zelle legal name show as one person. Returns "Unknown" when the feed carries no counterparty.
+ */
+export function aliasName(name: string | null, aliases: Map<string, string>): string {
+  let display = name ?? "Unknown";
+  for (let hop = 0; hop < 5 && aliases.has(personKey(display)); hop++) display = aliases.get(personKey(display))!;
+  return display;
+}
+
+/**
  * Builds the page summary. A link counts only while both of its rows are live (present in `txns` and not
  * marked as a transfer), which mirrors the v_ledger view. `aliases` maps a person key to the name the
  * owner gave it, so a Venmo display name and a Zelle legal name can be one person.
@@ -89,10 +99,7 @@ export function summarize(
 ): Summary {
   const byId = new Map(txns.map((t) => [t.id, t]));
   const named = (name: string | null) => {
-    let display = name ?? "Unknown";
-    for (let hop = 0; hop < 5 && aliases.has(personKey(display)); hop++) {
-      display = aliases.get(personKey(display))!;
-    }
+    const display = aliasName(name, aliases);
     return { person: display, key: personKey(display) };
   };
 

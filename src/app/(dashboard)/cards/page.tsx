@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
 import { isoDate, longDate, money, moneyCompact } from "@/lib/format";
-import { pageAll } from "@/lib/pipeline/reimbursements";
+import { pageAll } from "@/lib/load";
 import { loadLedger } from "@/lib/analytics/ledger";
 import { shiftDays } from "@/lib/analytics/net-worth";
 import {

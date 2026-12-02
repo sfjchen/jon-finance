@@ -1,13 +1,13 @@
 /**
  * Shared ledger loader for the analytics pages. Reads `v_ledger`, which already drops pending,
  * transfer, excluded and superseded rows, and returns `net` (the amount net of confirmed
- * reimbursement links) as the number every page sums.
+ * reimbursement links) as the number every page sums. Not `server-only`: it takes a client, holds no secret,
+ * and the local MCP server (`mcp/`) loads the same rows through it.
  */
-import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
-import { pageAll } from "@/lib/pipeline/reimbursements";
+import { pageAll } from "@/lib/load";
 
 export interface LedgerRow {
   id: string;

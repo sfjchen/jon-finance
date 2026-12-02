@@ -89,7 +89,7 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 | `/cards` | Balance, utilization, due dates from Plaid liabilities; which-card matrix; reward leak over 90 days | done (no Discover activation or cap tracking) |
 | `/investments` | Taxable / Roth tabs, holdings, gain, allocation, concentration flag, recent activity | done (no TWR/XIRR, benchmark, lots, wash-sale scan) |
 | `/net-worth` | History from daily snapshots, by-account breakdown, emergency-fund months | done (no contributions-vs-market split, no scenarios) |
-| `/reports` | Monthly report with every number linked to its rows; Gemini summary written only on the button and stored in `analytics_cache`; history | done (no MCP server) |
+| `/reports` | Monthly report with every number linked to its rows; Gemini summary written only on the button and stored in `analytics_cache`; history | done; chat via the local MCP server (`docs/MCP.md`) |
 | `/settings` | Cards config, rules, categories, Plaid item health, data export | slice (minimal) |
 
 ## 5. Scheduled jobs (Vercel Cron, Hobby = daily max)
@@ -104,4 +104,4 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 3. **Cash flow + recurring:** Sankey, trends, recurring detector, anomalies, review queue polish, ⌘K.
 4. **Cards:** reward program engine for the 5 cards, which-card matrix, retrospective leak, statement/due tracking from liabilities.
 5. **Investments + net worth:** holdings, prices (Plaid close + daily price fetch), TWR/XIRR, VTI replay benchmark, allocation drift, lots and wash-sale scan, Roth contribution tracking, scenario model.
-6. **Reports + MCP:** on-demand narrative, monthly report pages, read-only MCP server so Claude can query the ledger in chat.
+6. **Reports + MCP:** on-demand narrative, monthly report pages, local MCP server so Claude can query the ledger and clear the review queues in chat (`docs/MCP.md`).

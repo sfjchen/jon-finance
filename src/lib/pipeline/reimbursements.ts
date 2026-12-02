@@ -8,58 +8,13 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
-import { MATCH_DEFAULTS, matchReimbursements, p2pOf, type MatchTxn } from "@/lib/reimbursements/match";
-import type { LinkRow } from "@/lib/reimbursements/summary";
+import { loadLinks, loadMatchTxns } from "@/lib/load";
+import { MATCH_DEFAULTS, matchReimbursements, p2pOf } from "@/lib/reimbursements/match";
 
 type Db = SupabaseClient<Database>;
-type Page<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
 
-/** Reads every row of a query 1,000 at a time, which is PostgREST's per-request cap. */
-export async function pageAll<T>(page: (from: number, to: number) => Page<T>): Promise<T[]> {
-  const rows: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await page(from, from + 999);
-    if (error) throw new Error(error.message);
-    rows.push(...(data ?? []));
-    if (!data || data.length < 1000) return rows;
-  }
-}
-
-/**
- * Loads live ledger rows (posted, not excluded, not superseded) since a date in the matcher's shape.
- * Only the 3 raw fields the matcher reads are selected: the Venmo note and type, and Plaid's counterparties.
- */
-export async function loadMatchTxns(db: Db, since: string): Promise<MatchTxn[]> {
-  const rows = await pageAll((from, to) => db
-    .from("transactions")
-    .select(`id, posted_date, authorized_date, amount, raw_description, merchant_raw, merchant_norm, category_id,
-        category_source, plaid_pfc_primary, is_transfer, note:raw->>note, type:raw->>type, counterparties:raw->counterparties,
-        accounts!inner(institution_name, kind)`)
-    .gte("posted_date", since)
-    .eq("pending", false)
-    .eq("is_excluded", false)
-    .is("superseded_by", null)
-    .order("posted_date", { ascending: true })
-    .order("id", { ascending: true })
-    .range(from, to));
-  return rows.map(({ accounts, note, type, counterparties, ...t }) => ({
-    ...t, amount: Number(t.amount), institution: accounts.institution_name, account_kind: accounts.kind,
-    raw: { note, type, counterparties },
-  }));
-}
-
-/** Loads every reimbursement link with numeric fields as numbers. */
-export async function loadLinks(db: Db): Promise<LinkRow[]> {
-  const rows = await pageAll((from, to) => db
-    .from("reimbursement_links")
-    .select("id, expense_id, repayment_id, amount, status, source, score, reasons")
-    .order("created_at", { ascending: true })
-    .range(from, to));
-  return rows.map((l) => ({
-    ...l, amount: Number(l.amount), score: l.score === null ? null : Number(l.score),
-    status: l.status as LinkRow["status"], source: l.source as LinkRow["source"],
-  }));
-}
+// The loaders live in a plain module so the MCP server can use them; the Reimbursements page still imports them here.
+export { loadLinks, loadMatchTxns };
 
 /**
  * Matches P2P repayments posted since `sinceDate` (less the 5 days a repayment may lead its purchase),

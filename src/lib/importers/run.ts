@@ -7,7 +7,8 @@ import type { AccountKind } from "@/lib/importers/types";
 import { normalizeMerchant, sha256 } from "@/lib/pipeline/normalize";
 import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
-import { detectReimbursements, pageAll } from "@/lib/pipeline/reimbursements";
+import { pageAll } from "@/lib/load";
+import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { matchOverlap } from "@/lib/pipeline/overlap";
 
 export interface ImportRequest {

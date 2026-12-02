@@ -29,6 +29,7 @@ npm run test:reimbursements # importers → matcher → summary on synthetic sta
 npm run test                # every scripts/test-*.ts
 npm run purge:sandbox       # dry run; -- --yes deletes Plaid sandbox Items before real accounts are linked
 npm run test:sql            # all migrations + view checks on a throwaway local Postgres (brew install postgresql@18)
+npm run mcp                 # local stdio MCP server for Claude Code (.mcp.json) and kandev; see docs/MCP.md
 ```
 
 ## Conventions (match jon-fun)

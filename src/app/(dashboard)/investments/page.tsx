@@ -5,7 +5,7 @@
  */
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
-import { pageAll } from "@/lib/pipeline/reimbursements";
+import { pageAll } from "@/lib/load";
 import { refreshPrices } from "@/lib/pipeline/prices";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isoDate } from "@/lib/format";
