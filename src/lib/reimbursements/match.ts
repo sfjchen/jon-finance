@@ -88,6 +88,15 @@ export function personKey(name: string): string {
 }
 
 /**
+ * Splits a line written the way Plaid's wallet feed writes a payment between people, `Jane Doe "memo"`,
+ * into its 2 parts. Returns null for any other line (purchases, transfers and cash-outs carry no quotes).
+ */
+export function walletLine(text: string): { person: string; memo: string } | null {
+  const m = /^([^"“]{2,60}?)\s+[“"]([\s\S]*)[”"]\s*$/.exec(text.trim());
+  return m ? { person: m[1]!.trim(), memo: m[2]!.trim() } : null;
+}
+
+/**
  * Classifies a row as a person-to-person payment and extracts the counterparty and memo.
  * Wallet rows (Venmo, PayPal, Cash App balance accounts) count unless they are merchant purchases;
  * bank rows count only when they are Zelle lines. Bank-side VENMO lines are funding or cash-out legs
@@ -101,7 +110,9 @@ export function p2pOf(t: P2PFields): P2P | null {
   const wallet = /venmo|paypal|cash ?app/i.exec(t.institution)?.[0].toLowerCase().replace(" ", "");
   const zelle = /\bzelle\b/i.test(t.raw_description);
   if (!zelle && !(wallet && t.account_kind === "depository")) return null;
-  if (!zelle) {
+  // A Plaid wallet row has no export `type`; its quoted line is the proof, whatever merchant Plaid guessed from the memo.
+  const line = !zelle && typeof raw.type !== "string" ? walletLine(t.raw_description) : null;
+  if (!zelle && !line) {
     const type = typeof raw.type === "string" ? raw.type.trim() : "";
     const p2pType = wallet === "venmo" ? /^(payment|charge)$/i : /general payment|mobile payment|friends|received/i;
     if (type && !p2pType.test(type)) return null;
@@ -111,8 +122,8 @@ export function p2pOf(t: P2PFields): P2P | null {
   const named = t.merchant_raw && !/zelle|venmo|paypal/i.test(t.merchant_raw) ? t.merchant_raw.trim() : null;
   const parsed = /zelle\s+(?:\w+\s+){0,2}?(?:from|to)\s+(.+?)(?=\s+(?:on\s+\d|ref\b|conf\b|#)|\s+\S*\d{5,}|$)/i
       .exec(t.raw_description)?.[1];
-  const person = named ?? parsed ?? raw.counterparties?.find((c) => c.name)?.name ?? null;
-  const memo = typeof raw.note === "string" ? raw.note : /[“"]([^”"]+)[”"]/.exec(t.raw_description)?.[1] ?? "";
+  const person = line?.person ?? named ?? parsed ?? raw.counterparties?.find((c) => c.name)?.name ?? null;
+  const memo = typeof raw.note === "string" ? raw.note : line ? line.memo : /[“"]([^”"]+)[”"]/.exec(t.raw_description)?.[1] ?? "";
   return { rail: zelle ? "zelle" : (wallet as P2P["rail"]), person, personKey: personKey(person ?? ""), memo };
 }
 

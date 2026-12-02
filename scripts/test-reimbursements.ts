@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { importerById } from "../src/lib/importers";
 import { normalizeMerchant } from "../src/lib/pipeline/normalize";
-import { matchReimbursements, memoCategory, p2pOf, personKey, splitOf, type MatchTxn } from "../src/lib/reimbursements/match";
+import {
+  matchReimbursements, memoCategory, p2pOf, personKey, splitOf, walletLine, type MatchTxn,
+} from "../src/lib/reimbursements/match";
 import { summarize, type LinkRow } from "../src/lib/reimbursements/summary";
 
 const CHASE = `Transaction Date,Post Date,Description,Category,Type,Amount,Memo
@@ -83,6 +85,21 @@ assert.deepEqual(splitOf(36.4, 12), { n: 3, kind: "rounded" });
 assert.deepEqual(splitOf(60, 60), { n: 1, kind: "full" });
 assert.equal(splitOf(60, 25), null);
 assert.equal(memoCategory("dinner 🍜"), "FOOD_AND_DRINK");
+
+// Plaid's Venmo feed: the person and memo share 1 line, and Plaid may guess a merchant from the memo.
+assert.deepEqual(walletLine('Maya Patel "uber home 🚕"'), { person: "Maya Patel", memo: "uber home 🚕" });
+assert.equal(walletLine("Standard transfer"), null);
+const plaidVenmo = p2pOf({
+  institution: "Venmo - Personal", account_kind: "depository", raw_description: 'Maya Patel "uber home 🚕"',
+  merchant_raw: "Maya Patel", plaid_pfc_primary: "TRANSPORTATION", is_transfer: false,
+  raw: { note: null, type: null, counterparties: [{ name: "Uber", type: "merchant" }] },
+});
+assert.equal(plaidVenmo?.person, "Maya Patel");
+assert.equal(plaidVenmo?.memo, "uber home 🚕");
+assert.equal(p2pOf({
+  institution: "Venmo - Personal", account_kind: "depository", raw_description: "Doordash", merchant_raw: "DoorDash",
+  plaid_pfc_primary: "FOOD_AND_DRINK", is_transfer: false, raw: null,
+}), null, "a purchase paid from the Venmo balance is not a payment between people");
 assert.equal(memoCategory("uber eats"), "FOOD_AND_DRINK");
 assert.equal(memoCategory("uber"), "TRANSPORTATION");
 assert.equal(memoCategory("thx"), null);

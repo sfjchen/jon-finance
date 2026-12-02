@@ -7,6 +7,7 @@ import { normalizeMerchant } from "@/lib/pipeline/normalize";
 import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
+import { walletLine } from "@/lib/reimbursements/match";
 import { reconcileOverlap } from "@/lib/importers/run";
 import { guessCardId } from "@/lib/analytics/rewards";
 import { isoDate } from "@/lib/format";
@@ -92,8 +93,14 @@ export async function upsertAccounts(db: AdminClient, item: Item, accounts: Acco
   return map;
 }
 
-function toTxnRow(t: PlaidTransaction, accountId: string): TablesInsert<"transactions"> {
-  const merchantNorm = normalizeMerchant(t.name, t.merchant_name);
+/**
+ * Builds a ledger row from a Plaid transaction. On a wallet Item (Venmo, PayPal, Cash App) a payment
+ * between people keeps its original line, `Jane Doe "memo"`, and takes the person as its merchant:
+ * Plaid's cleaned name is often just "Venmo", and its merchant is a guess from the memo.
+ */
+function toTxnRow(t: PlaidTransaction, accountId: string, wallet: boolean): TablesInsert<"transactions"> {
+  const line = wallet ? walletLine(t.original_description ?? "") : null;
+  const merchantNorm = line ? normalizeMerchant(line.person) : normalizeMerchant(t.name, t.merchant_name);
   return {
     account_id: accountId,
     source: "plaid",
@@ -102,8 +109,8 @@ function toTxnRow(t: PlaidTransaction, accountId: string): TablesInsert<"transac
     authorized_date: t.authorized_date ?? null,
     amount: -Number(t.amount), // Plaid: positive = outflow. Ours: negative = outflow.
     currency: t.iso_currency_code ?? "USD",
-    raw_description: t.name,
-    merchant_raw: t.merchant_name ?? null,
+    raw_description: line ? t.original_description!.trim() : t.name,
+    merchant_raw: line ? line.person : t.merchant_name ?? null,
     merchant_norm: merchantNorm,
     plaid_pfc_primary: t.personal_finance_category?.primary ?? null,
     plaid_pfc_detailed: t.personal_finance_category?.detailed ?? null,
@@ -120,6 +127,7 @@ function toTxnRow(t: PlaidTransaction, accountId: string): TablesInsert<"transac
 
 async function syncTransactions(db: AdminClient, item: Item, accountMap: Map<string, string>) {
   const plaid = plaidClient();
+  const wallet = /venmo|paypal|cash ?app/i.test(item.institution_name ?? "");
   let cursor = item.transactions_cursor ?? undefined;
   let added = 0, modified = 0, removed = 0;
   let hasMore = true;
@@ -141,7 +149,7 @@ async function syncTransactions(db: AdminClient, item: Item, accountMap: Map<str
 
     const upserts = [...data.added, ...data.modified]
       .filter((t) => accountMap.has(t.account_id))
-      .map((t) => toTxnRow(t, accountMap.get(t.account_id)!));
+      .map((t) => toTxnRow(t, accountMap.get(t.account_id)!, wallet));
     for (let i = 0; i < upserts.length; i += 200) {
       const chunk = upserts.slice(i, i + 200);
       const { error } = await db.from("transactions").upsert(chunk, { onConflict: "account_id,source_id" });
