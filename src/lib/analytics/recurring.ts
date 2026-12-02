@@ -107,7 +107,7 @@ function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, 
   return {
     merchant: m, cadence: cad.name, days: cad.days, typical: med, lastDate: last.d, lastAmount: last.a,
     next: cad.days >= 30 ? addMonths(last.d, Math.round(cad.days / 30.4375)) : addDays(last.d, cad.days),
-    monthly: (last.a * 30.4375) / cad.days, prior, creep: last.a > prior * 1.1,
+    monthly: cad.name === "monthly" ? last.a : (last.a * 30.4375) / cad.days, prior, creep: last.a > prior * 1.1,
     count: ch.length, categoryId: last.r.category_primary, categoryName: last.r.category_primary_name,
     sub: fixed && cad.days >= 30 && !BILLS.includes(prim),
     stopped: dayDiff(last.d, today) > cad.days * 1.5,

@@ -326,3 +326,18 @@ export function cardStatus(a: CardAcct, s: StatementIn | null, today: string): C
     dueFlag: owes && !paid && (!!s?.is_overdue || (dueIn !== null && dueIn <= DUE_SOON_DAYS)),
   };
 }
+
+
+/**
+ * Guesses which reward card (a `cards.id`) a linked credit account is, from the institution and the
+ * account's names. Returns null when nothing fits, which leaves the account out of the reward math.
+ */
+export function guessCardId(institution: string, name: string, official: string | null): string | null {
+  const text = `${institution} ${name} ${official ?? ""}`.toLowerCase();
+  if (/venmo/.test(text)) return "venmo-cc";
+  if (/discover/.test(text)) return "discover-student";
+  if (/u\.?s\.? ?bank/.test(text)) return "usbank-smartly";
+  if (/chase/.test(text) && /prime|amazon/.test(text)) return "chase-prime";
+  if (/chase/.test(text) && /freedom/.test(text)) return "chase-cfu";
+  return null;
+}

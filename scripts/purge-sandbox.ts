@@ -22,9 +22,9 @@ async function main() {
   const sandbox = (items ?? []).filter((i) => String(i.access_token).startsWith("access-sandbox-"));
   const real = (items ?? []).length - sandbox.length;
   const ids = sandbox.map((i) => i.id);
-  const { data: accts } = ids.length ?
-      await db.from("accounts").select("id").in("plaid_item_id", ids) : { data: [] as Array<{ id: string }> };
-  const accountIds = (accts ?? []).map((a) => a.id);
+  const accts = ids.length ? await db.from("accounts").select("id").in("plaid_item_id", ids) : null;
+  if (accts?.error) throw accts.error;
+  const accountIds = (accts?.data ?? []).map((a) => a.id);
   let txns = 0;
   for (const id of accountIds) {
     const { count } = await db.from("transactions").select("id", { count: "exact", head: true }).eq("account_id", id);
@@ -42,8 +42,9 @@ async function main() {
   if (!ids.length) return;
 
   // Accounts cascade to transactions, snapshots, holdings, investment transactions and statements.
+  // Import records go too, or a file once imported into a sandbox account would be skipped as a repeat.
   for (const [table, column, values] of [
-    ["accounts", "id", accountIds], ["sync_runs", "plaid_item_id", ids], ["plaid_items", "id", ids],
+    ["csv_imports", "account_id", accountIds], ["accounts", "id", accountIds], ["sync_runs", "plaid_item_id", ids], ["plaid_items", "id", ids],
   ] as const) {
     if (!values.length) continue;
     const { error: e } = await db.from(table).delete().in(column, values);

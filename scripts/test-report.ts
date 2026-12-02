@@ -35,7 +35,7 @@ const rows: LedgerRow[] = [
   row("2026-10-04", -600, "Airbnb", "SHOP", { net: -300 }), // friends repaid 300
   row("2026-10-05", 40, "Target", "SHOP"), // refund
   row("2026-10-06", -90, "Target", "SHOP"),
-  row("2026-10-07", -25, "Alex Kim", "FOOD", { institution_name: "Venmo", account_name: "Venmo balance" }),
+  row("2026-10-07", -25, "Alex Kim", "FOOD", { institution_name: "Venmo", account_name: "Venmo balance", account_kind: "depository" }),
   row("2026-10-08", -800, "Palo Alto Property Mgmt", "RENT", {
     raw_description: "ZELLE TO PALO ALTO PROPERTY MGMT", institution_name: "Wells Fargo",
   }),

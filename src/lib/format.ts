@@ -46,6 +46,7 @@ export function monthLabel(iso: string): string {
   return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
 }
 
+/** Returns the calendar date in Pacific time, so "today" and "this month" do not flip at 4 pm on a UTC server. */
 export function isoDate(d: Date = new Date()): string {
-  return d.toISOString().slice(0, 10);
+  return d.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 }

@@ -65,7 +65,7 @@ assert.equal(stream.prior, 9.99);
 assert.ok(stream.creep, "price increase detected");
 assert.equal(stream.next, "2026-12-05");
 assert.ok(!stream.stopped);
-assert.ok(Math.abs(stream.monthly - 12.99 * 30.4375 / 30) < 0.01);
+assert.equal(stream.monthly, 12.99, "a monthly charge costs its own amount per month");
 
 const yearly = by("Cloud Backup")!;
 assert.equal(yearly.cadence, "yearly");

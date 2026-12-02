@@ -8,6 +8,7 @@ import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { reconcileOverlap } from "@/lib/importers/run";
+import { guessCardId } from "@/lib/analytics/rewards";
 import { isoDate } from "@/lib/format";
 import type { Tables, TablesInsert, Enums, Json } from "@/types/database";
 
@@ -60,6 +61,12 @@ export async function upsertAccounts(db: AdminClient, item: Item, accounts: Acco
     .upsert(rows, { onConflict: "plaid_account_id", ignoreDuplicates: false })
     .select("id, plaid_account_id");
   if (error) throw error;
+  // Ties each credit account to its reward card once; a card the owner set is never overwritten.
+  for (const a of accounts.filter((x) => x.type === "credit")) {
+    const cardId = guessCardId(item.institution_name ?? "", a.name, a.official_name ?? null);
+    if (!cardId) continue;
+    await db.from("accounts").update({ card_id: cardId }).eq("plaid_account_id", a.account_id).is("card_id", null);
+  }
   const map = new Map<string, string>();
   for (const r of data ?? []) if (r.plaid_account_id) map.set(r.plaid_account_id, r.id);
 

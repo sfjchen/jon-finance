@@ -35,6 +35,7 @@ export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: s
     onSuccess: async (public_token) => {
       sessionStorage.removeItem(OAUTH_KEY);
       if (returnUri) window.history.replaceState(null, "", "/accounts");
+      setReturnUri(undefined);
       if (itemId) {
         toast.success("Connection updated");
         setBusy(true);

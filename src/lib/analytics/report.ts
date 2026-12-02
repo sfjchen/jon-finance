@@ -70,15 +70,15 @@ function inMonth(rows: LedgerRow[], month: string): LedgerRow[] {
   return rows.filter((r) => r.posted_date.startsWith(month));
 }
 
-/** Returns true for rows that count as spending: expenses, and uncategorized money out. */
-function isSpend(r: LedgerRow): boolean {
-  return r.category_kind === "expense" || (r.category_kind === null && r.net < 0);
-}
-
-/** Returns true for money moved to or from a person, whose merchant name is a friend's name. */
+/**
+ * Returns true for money moved to or from a person, whose merchant name is a friend's name: transfer
+ * categories, rows on a wallet's balance account (not its credit card), and Zelle, Venmo or Cash App
+ * lines on a bank statement.
+ */
 function isP2p(r: LedgerRow): boolean {
-  return (r.category_primary ?? "").startsWith("TRANSFER_") || /venmo|paypal|cash app/i.test(r.institution_name) ||
-    /zelle/i.test(r.raw_description);
+  return (r.category_primary ?? "").startsWith("TRANSFER_") ||
+    (r.account_kind === "depository" && /venmo|paypal|cash ?app/i.test(r.institution_name)) ||
+    /zelle|venmo|cash ?app/i.test(r.raw_description);
 }
 
 interface CatTotal {
@@ -90,7 +90,7 @@ interface CatTotal {
 /** Sums spending per primary category for `month`, refunds and reimbursements netted off. */
 function categoryTotals(rows: LedgerRow[], month: string): Map<string, CatTotal> {
   const out = new Map<string, CatTotal>();
-  for (const r of inMonth(rows, month).filter(isSpend)) {
+  for (const r of inMonth(rows, month).filter((r) => r.category_kind === "expense")) {
     const name = r.category_primary_name ?? "Uncategorized";
     const e = out.get(r.category_primary ?? "") ?? { id: r.category_primary, name, total: 0 };
     e.total -= r.net;
@@ -113,7 +113,7 @@ export function buildMonthFacts(rows: LedgerRow[], month: string): MonthFacts {
   const big: LargestFact[] = [];
   for (const r of cur) {
     income += incomeOf(r);
-    if (!isSpend(r)) continue;
+    if (r.category_kind !== "expense") continue;
     spending -= r.net;
     reimbursed += r.net - r.amount;
     if (isP2p(r)) {
