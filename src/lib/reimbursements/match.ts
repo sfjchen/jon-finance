@@ -75,8 +75,8 @@ export function learnP2P(txns: MatchTxn[], skip?: string): Learned {
   const out: Learned = { person: new Map(), token: new Map(), examples: new Map(), direct: new Set() };
   for (const t of txns) {
     const bulk = t.category_confidence === BULK_CONFIDENCE;
-    // A row still waiting for review (a cleared transfer keeps the engine's category) is no owner decision yet.
-    const w = t.needs_review === true ? 0 : t.category_source === "user" ? (bulk ? 1 : 2) :
+    // An owner row still waiting for review (a cleared transfer keeps the engine's category) is no decision yet.
+    const w = t.category_source === "user" ? (t.needs_review === true ? 0 : bulk ? 1 : 2) :
       t.category_source === "llm" ? 1 : 0;
     const cat = primaryOf(t.category_id);
     if (!w || t.id === skip || t.amount >= 0 || !cat || cat.kind !== "expense") continue;

@@ -117,8 +117,10 @@ assert.equal(twice.evidence.length, 2, "the decisions it learned from are the ev
 
 // Calibration of categories: each owner-categorized payment is re-guessed without its own lesson.
 const decided = [
-  venmo("Gil Ro", "pizza", -10, "2026-05-01", { category_id: "FOOD_AND_DRINK", category_source: "user" }),
-  venmo("Gil Ro", "sushi", -10, "2026-05-09", { category_id: "ENTERTAINMENT", category_source: "user" }),
+  venmo("Gil Ro", "pizza", -10, "2026-05-01", { category_id: "FOOD_AND_DRINK", category_source: "user",
+    needs_review: false }),
+  venmo("Gil Ro", "sushi", -10, "2026-05-09", { category_id: "ENTERTAINMENT", category_source: "user",
+    needs_review: false }),
 ];
 assert.deepEqual(calibrateCategories(decided).get("memo keyword"), { yes: 1, no: 1 });
 
@@ -209,7 +211,8 @@ assert.ok(matchReimbursements(quietPeers, peerYes, undefined, "", buildContext(q
 
 // ---- Bulk accepts count once ------------------------------------------------------------------------------
 const bulkRows = Array.from({ length: 3 }, (_, i) => venmo("Bu Lk", "sushi", -10, `2026-11-2${i}`,
-  { category_id: "FOOD_AND_DRINK", category_source: "user", category_confidence: BULK_CONFIDENCE }));
+  { category_id: "FOOD_AND_DRINK", category_source: "user", category_confidence: BULK_CONFIDENCE,
+    needs_review: false }));
 assert.equal(calibrateCategories(bulkRows).size, 0, "bulk-sorted rows are no calibration evidence");
 assert.equal(calibrateLinks(tenYes.map((l) => ({ ...l, reasons: [...l.reasons!, BULK] }))).size, 0,
   "bulk-confirmed links are no calibration evidence");
@@ -239,7 +242,8 @@ const stats = personStats([venmo("Lu Ma", "", 10, "2026-09-01"), venmo("Lu Ma", 
 assert.equal([...stats.values()][0]!.lean, "pays you");
 
 const rows = [lunch, third, sentBack, gotFirst, quiet, ski1, ski2,
-  venmo("Mo Na", "speaker", -20, "2026-09-05", { category_id: "GENERAL_MERCHANDISE", category_source: "user" })];
+  venmo("Mo Na", "speaker", -20, "2026-09-05", { category_id: "GENERAL_MERCHANDISE", category_source: "user",
+    needs_review: false })];
 const links = matchReimbursements(rows, []).map((l, i) => ({ ...l, id: `L${i}`, source: "auto" as const }));
 const s = summarize(rows, links, []);
 const model = buildReview(rows, links, s, (raw) => raw ?? "Unknown");
