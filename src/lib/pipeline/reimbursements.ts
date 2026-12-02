@@ -36,18 +36,24 @@ export async function detectReimbursements(
     const proposed = matchReimbursements(txns, links, MATCH_DEFAULTS, cut);
 
     // The old suggestions are replaced without a gap: new pairs are inserted (never touching a confirmed or
-    // rejected link), pairs that were already suggested are refreshed in place, and only then are the
-    // suggestions the matcher no longer makes deleted. A failure part way leaves extra suggestions, never fewer.
+    // rejected link), pairs that were already suggested are refreshed in place while still suggested (a click on
+    // the page meanwhile wins), and only then are the suggestions the matcher no longer makes deleted. A failure
+    // part way leaves extra suggestions, never fewer.
     const inflows = new Set(txns.filter((t) => t.amount > 0 && t.posted_date >= cut && p2pOf(t)).map((t) => t.id));
     const pair = (l: { expense_id: string; repayment_id: string }) => `${l.expense_id}|${l.repayment_id}`;
     const old = new Map(links.filter((l) => l.status === "suggested" && l.source === "auto" &&
         inflows.has(l.repayment_id)).map((l) => [pair(l), l.id]));
     const rows = proposed.map((p) => ({ ...p, source: "auto" }));
-    for (const [again, ignoreDuplicates] of [[true, false], [false, true]] as const) {
-      const batch = rows.filter((r) => old.has(pair(r)) === again);
-      if (!batch.length) continue;
+    const fresh = rows.filter((r) => !old.has(pair(r)));
+    if (fresh.length) {
       const { error } = await db.from("reimbursement_links")
-        .upsert(batch, { onConflict: "expense_id,repayment_id", ignoreDuplicates });
+        .upsert(fresh, { onConflict: "expense_id,repayment_id", ignoreDuplicates: true });
+      if (error) throw new Error(error.message);
+    }
+    for (const r of rows) {
+      const id = old.get(pair(r));
+      if (!id) continue;
+      const { error } = await db.from("reimbursement_links").update(r).eq("id", id).eq("status", "suggested");
       if (error) throw new Error(error.message);
     }
     const keep = new Set(rows.map(pair));
