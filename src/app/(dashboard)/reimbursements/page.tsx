@@ -36,9 +36,9 @@ function Unavailable({ why }: { why: string }) {
 }
 
 /**
- * Loads 2 years of ledger rows (the same history the categorizer learns from) with every link, setting and
- * family rule, and renders the review model and the summary. Unlinked repayments are listed for 90 days,
- * after which they stop asking for attention.
+ * Loads 2 years of ledger rows (the same history the categorizer learns from) with every link, setting,
+ * family rule and "always file as" rule, and renders the review model and the summary. Unlinked repayments are
+ * listed for 90 days, after which they stop asking for attention.
  */
 export default async function ReimbursementsPage() {
   const { supabase } = await requireOwner();
@@ -49,8 +49,8 @@ export default async function ReimbursementsPage() {
       loadLinks(supabase),
       supabase.from("shared_expenses").select("transaction_id, expected_back, shares, written_off"),
       supabase.from("person_aliases").select("person_key, display_name"),
-      supabase.from("category_rules").select("pattern").eq("mark_transfer", true).eq("is_regex", true)
-        .eq("priority", 15),
+      supabase.from("category_rules").select("pattern, priority, category_id").eq("is_regex", true)
+        .in("priority", [15, 16]),
     ]);
   } catch (e) {
     return <Unavailable why={e instanceof Error ? e.message : String(e)} />;
@@ -71,11 +71,13 @@ export default async function ReimbursementsPage() {
   const cutoff = daysAgo(UNMATCHED_DAYS);
   const recent = { ...summary, unmatched: summary.unmatched.filter((u) => u.repayment.posted_date >= cutoff) };
   const review = buildReview(txns, links, recent, (raw) => aliasName(raw, aliasMap), buildContext(txns));
-  // Family rules read back as the sorted name words of their lookaheads (the person key); only rules the switch
-  // wrote count, so a rule written by hand is never shown as one it can remove.
-  const family = (rules.data ?? []).map((r) => ({
-    key: [...r.pattern.matchAll(/\\b([A-Z]+)\\b/gi)].map((m) => m[1]!.toUpperCase()).sort().join(" "),
-    pattern: r.pattern,
-  })).filter((f) => familyPattern(f.key) === f.pattern).map((f) => f.key);
-  return <ReimbursementsView summary={recent} review={review} family={family} />;
+  // Family (15) and "always file as" (16) rules read back as the sorted name words of their lookaheads (the person
+  // key); only rules the page wrote count, so a rule written by hand is never shown as one it can remove.
+  const mine = (rules.data ?? []).map((r) => ({
+    ...r, key: [...r.pattern.matchAll(/\\b([A-Z]+)\\b/gi)].map((m) => m[1]!.toUpperCase()).sort().join(" "),
+  })).filter((f) => familyPattern(f.key) === f.pattern);
+  const family = mine.filter((f) => f.priority === 15).map((f) => f.key);
+  const always = Object.fromEntries(mine.filter((f) => f.priority === 16 && f.category_id)
+    .map((f) => [f.key, f.category_id!]));
+  return <ReimbursementsView summary={recent} review={review} family={family} always={always} />;
 }

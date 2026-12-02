@@ -104,6 +104,9 @@ assert.equal(p2pOf({
 }), null, "a purchase paid from the Venmo balance is not a payment between people");
 assert.equal(memoCategory("uber eats"), "FOOD_AND_DRINK");
 assert.equal(memoCategory("uber"), "TRANSPORTATION");
+assert.equal(memoCategory("fishing charter 🎣"), "ENTERTAINMENT");
+assert.equal(memoCategory("🃏"), "ENTERTAINMENT");
+assert.equal(memoCategory("♣️"), "ENTERTAINMENT");
 assert.equal(memoCategory("thx"), null);
 assert.equal(personKey("LEE SAM"), personKey("Sam Lee"), "bank and Venmo spellings are one person");
 assert.equal(p2pOf(row("LEE SAM"))!.rail, "zelle");

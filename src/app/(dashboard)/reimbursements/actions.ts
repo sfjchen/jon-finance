@@ -29,6 +29,8 @@ const RESCAN_DAYS = 120;
 const NOT_SPENDING = "TRANSFER_OUT_OTHER_TRANSFER_OUT";
 /** The category and priority of the rule that marks a person as family or the owner's own money. */
 const FAMILY = { category: "TRANSFER_OUT_ACCOUNT_TRANSFER", priority: 15 };
+/** The priority of the rule "always file this person's payments as" writes, right after the family rule. */
+const PERSON_RULE_PRIORITY = 16;
 
 /** Refreshes every page whose numbers depend on links, then reports the outcome. */
 function done(error: { message: string } | null | undefined, note?: string): Result {
@@ -259,6 +261,47 @@ export async function setFamily(input: { personKey: string; on: boolean }): Prom
   await withPipelineLock(createAdminClient(),
     () => detectReimbursements(supabase, isoDate(new Date(Date.now() - 730 * 86_400_000))));
   return done(null, note ?? `${ids.length} payments ${input.on ? "no longer count" : "back in review"}`);
+}
+
+/**
+ * Files every listed payment to 1 person under `category` in 1 click (stored as a bulk decision, so the engine
+ * learns the person's usual category without counting 1 click as many) and, with `always`, adds a priority-16
+ * rule for their name on outflows only, so their future payments file the same way before the engine guesses.
+ * Money they send stays a repayment. With `always` off it removes that rule, which is how the owner stops it.
+ */
+export async function labelPerson(
+  input: { personKey: string; category: string | null; ids: string[]; always: boolean },
+): Promise<Result> {
+  const pattern = familyPattern(input.personKey.trim());
+  if (input.always && !pattern) {
+    return { ok: false, error: "Needs a first and last name, so the rule matches only this person" };
+  }
+  const { supabase } = await requireOwner();
+  const category = input.category === "NOT_SPENDING" ? NOT_SPENDING : input.category;
+  if (category && input.ids.length) {
+    const { error } = await supabase.from("transactions")
+      .update({ category_id: category, category_source: "user", category_confidence: BULK_CONFIDENCE,
+        needs_review: false })
+      .in("id", input.ids).neq("category_source", "user");
+    if (error) return done(error);
+  }
+  if (pattern) {
+    // Only the rule this action writes: same pattern, priority and outflow bound, never a rule written by hand.
+    const del = await supabase.from("category_rules").delete().eq("pattern", pattern)
+      .eq("priority", PERSON_RULE_PRIORITY).eq("mark_transfer", false);
+    if (del.error) return done(del.error);
+    if (input.always && category) {
+      const { error } = await supabase.from("category_rules").insert({
+        priority: PERSON_RULE_PRIORITY, match_field: "raw_description", pattern, is_regex: true,
+        category_id: category, amount_max: 0, mark_transfer: false, enabled: true,
+      });
+      if (error) return done(error);
+    }
+  }
+  const note = await relearn(supabase);
+  const n = category ? input.ids.length : 0;
+  return done(null, note ?? (input.always ? `${n} filed, future payments too` :
+    n ? `${n} filed` : "Future payments ask again"));
 }
 
 /** Deletes a link the owner just made from the review workspace, for the undo button. */

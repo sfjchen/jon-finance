@@ -70,7 +70,7 @@ const MEMO_LEXICON: Array<[RegExp, string]> = [
   ],
   [new RegExp(
     "\\b(tickets?|tix|concert|movie|show|festival|museum|bowling|karaoke|arcade|poker|gambl\\w*|catan+|pool|" +
-        "disney|nintendo|pokemon|golf|board ?game)\\b|[🎟🎫🎬🎤🎳🎢🎶⛳♠]", "iu",
+        "disney|nintendo|pokemon|golf|board ?game|fishing|charter)\\b|[🎟🎫🎬🎤🎳🎢🎶⛳♠♣♦🃏🎣]", "iu",
   ), "ENTERTAINMENT"],
   [/\b(spa|massage\w*|haircut|nails|salon)\b|[💇💅]/iu, "PERSONAL_CARE"],
 ];

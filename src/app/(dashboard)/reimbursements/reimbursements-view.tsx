@@ -187,8 +187,8 @@ function ExpenseTable({ rows, run }: { rows: ExpenseSummary[]; run: Run }) {
 }
 
 /** Renders the page from a summary and the review model, and routes table actions through one transition. */
-export function ReimbursementsView({ summary, review, family }: {
-  summary: Summary; review: ReviewModel; family: string[];
+export function ReimbursementsView({ summary, review, family, always }: {
+  summary: Summary; review: ReviewModel; family: string[]; always: Record<string, string>;
 }) {
   const [pending, startTransition] = useTransition();
   const run: Run = (action) => startTransition(async () => {
@@ -216,7 +216,7 @@ export function ReimbursementsView({ summary, review, family }: {
       </div>
 
       <TabsContent value="review" className="flex min-h-0 flex-col">
-        <ReviewWorkspace review={review} family={family} />
+        <ReviewWorkspace review={review} family={family} always={always} />
       </TabsContent>
 
       <TabsContent value="owed" className={pending ? "space-y-4 opacity-70" : "space-y-4"}>

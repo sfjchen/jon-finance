@@ -27,7 +27,7 @@ import { BULK } from "@/lib/reimbursements/match";
 import type { EvidenceRow, LinkItem, PaymentItem, ReviewModel } from "@/lib/reimbursements/review";
 import { cn } from "@/lib/utils";
 import {
-  decideLinks, notSpending, removeLink, restorePayments, setFamily, sortPayments, type LinkDecision,
+  decideLinks, labelPerson, notSpending, removeLink, restorePayments, setFamily, sortPayments, type LinkDecision,
   type PaymentState,
 } from "./actions";
 
@@ -164,7 +164,9 @@ function linkKey(l: LinkItem): string {
 }
 
 /** Renders the whole workspace from the server's review model. */
-export function ReviewWorkspace({ review, family }: { review: ReviewModel; family: string[] }) {
+export function ReviewWorkspace({ review, family, always }: {
+  review: ReviewModel; family: string[]; always: Record<string, string>;
+}) {
   const [, start] = useTransition();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [pFilter, setPFilter] = useState<"open" | "filed">("open");
@@ -260,6 +262,20 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
         return decideLinks({
           items: ready.map((l) => decisionOf(l, l.state === "auto" ? "confirmed" : "suggested", "auto")),
         });
+      });
+  };
+
+  /**
+   * Files a person's open payments in the group under `category` and, from then on, their future payments too
+   * (a rule on their name); `category` null stops the rule. Undo puts the rows and the rule back.
+   */
+  const alwaysAs = (personKey: string, items: PaymentItem[], category: string | null) => {
+    const prior = always[personKey] ?? null;
+    act(items.map((p) => `p:${p.id}`), category ? `Always ${categoryById(category)?.name ?? category}` : "Stopped",
+      () => labelPerson({ personKey, category, ids: items.map((p) => p.id), always: !!category }),
+      async () => {
+        const r = await restorePayments({ items: items.map(priorOf) });
+        return r.ok ? labelPerson({ personKey, category: prior, ids: [], always: !!prior }) : r;
       });
   };
 
@@ -405,6 +421,25 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
             </PopoverContent>
           </Popover>
         ) : null}
+        {Object.keys(always).length ? (
+          <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" className="underline decoration-dotted underline-offset-2">
+                {Object.keys(always).length} always filed
+              </button>
+            </PopoverTrigger>
+            <PopoverContent className="w-80 space-y-1 text-xs" align="start">
+              <p className="text-muted-foreground">Payments to these people file under 1 category without review.</p>
+              {Object.entries(always).map(([k, c]) => (
+                <div key={k} className="flex items-center justify-between gap-2">
+                  <span className="truncate capitalize">{k.toLowerCase()}</span>
+                  <span className="truncate text-muted-foreground">{categoryById(c)?.name ?? c}</span>
+                  <Button size="xs" variant="outline" onClick={() => alwaysAs(k, [], null)}>Stop</Button>
+                </div>
+              ))}
+            </PopoverContent>
+          </Popover>
+        ) : null}
         <span className="ml-auto hidden xl:inline">
           j/k move · h/l panel · a accept · r reject · c category · o open
         </span>
@@ -471,6 +506,19 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
                       onPick={(id) => sortItems(g.items, id)}
                       trigger={<Button size="xs" variant="ghost" title="Set one category for all">All as…</Button>}
                     />
+                    {g.personKey && g.personKey.includes(" ") ? (
+                      <CategoryMenu
+                        onPick={(id) => alwaysAs(g.personKey!, g.items, id)}
+                        trigger={
+                          <Button
+                            size="xs" variant="ghost"
+                            title="File all of them, and every future payment to this person, under 1 category"
+                          >
+                            Always as…
+                          </Button>
+                        }
+                      />
+                    ) : null}
                     {g.personKey ? <FamilySwitch onOn={() => toggleFamily(g.personKey!, true)} /> : null}
                   </GroupHead>
                   {open ? g.items.map((p) => {
