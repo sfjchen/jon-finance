@@ -64,6 +64,15 @@ assert.equal(at("2026-01-30"), 100);
 assert.equal(at("2026-01-29"), 10, "buy of 90 removed going back");
 assert.equal(pq.size, 31);
 
+// A partial fill reported with the order size: 24 shares at 83 but only 166 of cash, so 2 shares were bought.
+// Walking back from 102 leaves 100, not 78. An option-style row (cash = 100 x quantity x price) keeps its quantity.
+const part = positionsOverTime([{ ticker: "AAA", quantity: 102 }, { ticker: "OPT", quantity: 1 }], [
+  tx("2026-02-10", "buy", "AAA", 24, 83, "buy", -166),
+  tx("2026-02-10", "buy", "OPT", 1, 2.5, "buy", -250),
+], "2026-02-09", "2026-02-10");
+assert.equal(part.get("2026-02-09")?.get("AAA"), 100, "the cash decides the shares of a partial fill");
+assert.equal(part.get("2026-02-09")?.get("OPT"), 0, "an option contract keeps its quantity");
+
 // Cash and fee rows never move shares, even with a quantity. A 2:1 split on 01-20 (10 raw shares become 20)
 // doubles the 5-share buy of 01-10 into today's units.
 const sp = positionsOverTime([{ ticker: "AAA", quantity: 20 }], [
