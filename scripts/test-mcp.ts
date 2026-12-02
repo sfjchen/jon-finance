@@ -2,7 +2,8 @@
  * MCP server tests on fixture rows, with no network and no real data: builds the server over an in-memory
  * Store, connects an SDK client through an in-memory transport, lists the tools and prompts, calls every read
  * tool, and checks the write guards (no overwrite of the owner's rows without `force`, dry runs change nothing,
- * repeat calls are no-ops, the audit log gets one line per change and no names or descriptions).
+ * repeat calls are no-ops, the audit log gets one line per change and no names or descriptions), and maps a
+ * row the Supabase store loads through a fake client.
  * Usage: npx tsx scripts/test-mcp.ts
  */
 import assert from "node:assert/strict";
@@ -18,7 +19,7 @@ import type { Closes, Note } from "../src/lib/analytics/stock";
 import { categoryById, primaryOf } from "../src/lib/categories";
 import type { LinkRow } from "../src/lib/reimbursements/summary";
 import { buildServer } from "../mcp/app";
-import type { AccountRow, Store, TxnRow } from "../mcp/store";
+import { supabaseStore, type AccountRow, type Store, type TxnRow } from "../mcp/store";
 
 const TODAY = "2026-11-30";
 const dir = mkdtempSync(join(tmpdir(), "jf-mcp-"));
@@ -160,6 +161,21 @@ const store: Store = {
 /** Returns the audit log lines written so far. */
 function auditLines(): string[] {
   return existsSync(auditPath) ? readFileSync(auditPath, "utf8").trim().split("\n").filter(Boolean) : [];
+}
+
+/**
+ * Fakes the Supabase client for 1 query: every filter returns the query, and awaiting it answers with `row` as
+ * PostgREST would, keeping only the raw fields whose alias the select list names.
+ */
+function fakeDb(row: Record<string, unknown>): Parameters<typeof supabaseStore>[0] {
+  let cols = "";
+  const q: Record<string, unknown> = {};
+  for (const m of ["from", "eq", "is", "in", "gte", "order", "range"]) q[m] = () => q;
+  q.select = (c: string) => { cols = c; return q; };
+  q.then = (done: (v: unknown) => void) => done({ error: null, data: [Object.fromEntries(Object.entries(row)
+      .filter(([k]) => !["note", "type", "original_description", "counterparties"].includes(k) ||
+        cols.includes(`${k}:raw->`)))] });
+  return q as unknown as Parameters<typeof supabaseStore>[0];
 }
 
 /** Connects a client to a server built on the fixture Store and runs every check in order. */
@@ -366,6 +382,23 @@ async function main(): Promise<void> {
     assert.ok(e.ts && e.tool && e.id && e.reason);
     assert.doesNotMatch(l, /Alex|Sam Lee|NOPA|november|CORNER|PAYROLL|GPU/i);
   }
+
+  // The Supabase store: a Venmo row synced before raw_description kept the quoted line has its person and memo
+  // only in Plaid's original description. The tools see them, with the memo's long digit run masked.
+  const odRow = {
+    id: "00000000-0000-4000-8000-000000000099", account_id: venmo.id, posted_date: "2026-11-27",
+    authorized_date: null, amount: "-60", raw_description: "VENMO PAYMENT", merchant_raw: null,
+    merchant_norm: "VENMO PAYMENT", category_id: null, category_source: "none", category_confidence: null,
+    needs_review: true, plaid_pfc_primary: "TRANSFER_OUT", is_transfer: false, note: null, type: null,
+    original_description: 'Jo Park "ski 123456789 deposit"', counterparties: null,
+    accounts: { institution_name: "Venmo", kind: "depository", name: "Venmo", mask: null },
+  };
+  const [stored] = await supabaseStore(fakeDb(odRow)).txnsById([odRow.id]);
+  txns.push(stored!);
+  const jo = await call("search_transactions", { person: "jo park" });
+  assert.equal(jo.count, 1, "the person comes from the original description");
+  assert.equal((jo.rows as Array<{ memo: string }>)[0]!.memo, "ski ••6789 deposit");
+  assert.doesNotMatch(JSON.stringify(jo), /123456789/);
 
   await client.close();
   rmSync(dir, { recursive: true, force: true });
