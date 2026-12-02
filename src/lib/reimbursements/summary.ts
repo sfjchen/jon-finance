@@ -1,7 +1,8 @@
 /**
  * Reimbursement summaries: turns transactions, repayment links and the owner's shared-expense settings
  * into what the Reimbursements page shows - received and outstanding per purchase and per person, the
- * review queue, and repayments with money not yet linked to a purchase. Pure functions, shared by the page and the tests.
+ * review queue, and repayments with money not yet linked to a purchase. Pure functions, shared by the
+ * page and the tests.
  */
 import { p2pOf, personKey, rankExpenses, splitOf, type MatchTxn, type Scored } from "./match";
 

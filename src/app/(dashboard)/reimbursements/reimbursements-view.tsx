@@ -182,7 +182,8 @@ function ExpenseTable({ rows, run }: { rows: ExpenseSummary[]; run: Run }) {
                 <Amount value={e.outstanding} signed={false} />}
             </TableCell>
             <TableCell className="hidden lg:table-cell text-xs text-muted-foreground">
-              {e.people.map((p) => (p.outstanding > 0 ? `${p.person} owes ${money(p.outstanding)}` : `${p.person} paid`))
+              {e.people
+                .map((p) => (p.outstanding > 0 ? `${p.person} owes ${money(p.outstanding)}` : `${p.person} paid`))
                 .join(" · ")}
             </TableCell>
             <TableCell className="text-right tabular-nums text-muted-foreground">
