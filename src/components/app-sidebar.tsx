@@ -4,32 +4,34 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  LayoutDashboard, ArrowLeftRight, Waves, CreditCard, HandCoins, TrendingUp, Landmark, Repeat, FileText, Settings, Wallet, Moon, Sun, LogOut,
+  LayoutDashboard, ArrowLeftRight, Waves, CreditCard, HandCoins, TrendingUp, Landmark, Repeat, Settings, Search, Wallet, Moon, Sun, LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
-/** Sidebar sections, in the order money questions come up: what happened, what it means, where it lives. */
-const GROUPS = [
+/**
+ * Sidebar sections, in the order money questions come up: what happened, what it means, where it lives. `key` is
+ * the letter after "g" that jumps to the page (g h = Home), shared with the ⌘K menu.
+ */
+export const GROUPS = [
   { title: "Overview", items: [
-    { href: "/", label: "Home", icon: LayoutDashboard },
-    { href: "/transactions", label: "Transactions", icon: ArrowLeftRight },
-    { href: "/reimbursements", label: "Reimbursements", icon: HandCoins },
+    { href: "/", label: "Home", icon: LayoutDashboard, key: "h" },
+    { href: "/transactions", label: "Transactions", icon: ArrowLeftRight, key: "t" },
+    { href: "/reimbursements", label: "Reimbursements", icon: HandCoins, key: "r" },
   ] },
   { title: "Analysis", items: [
-    { href: "/cash-flow", label: "Cash flow", icon: Waves },
-    { href: "/recurring", label: "Recurring", icon: Repeat },
-    { href: "/cards", label: "Cards", icon: CreditCard },
-    { href: "/investments", label: "Investments", icon: TrendingUp },
-    { href: "/net-worth", label: "Net worth", icon: Landmark },
-    { href: "/reports", label: "Reports", icon: FileText },
+    { href: "/cash-flow", label: "Cash flow", icon: Waves, key: "c" },
+    { href: "/recurring", label: "Recurring", icon: Repeat, key: "u" },
+    { href: "/cards", label: "Cards", icon: CreditCard, key: "d" },
+    { href: "/investments", label: "Investments", icon: TrendingUp, key: "i" },
+    { href: "/net-worth", label: "Net worth", icon: Landmark, key: "n" },
   ] },
   { title: "Manage", items: [
-    { href: "/accounts", label: "Accounts", icon: Wallet },
-    { href: "/settings", label: "Settings", icon: Settings },
+    { href: "/accounts", label: "Accounts", icon: Wallet, key: "a" },
+    { href: "/settings", label: "Settings", icon: Settings, key: "s" },
   ] },
 ] as const;
-const NAV = GROUPS.flatMap((g) => [...g.items]);
+export const NAV = GROUPS.flatMap((g) => [...g.items]);
 
 const MOBILE = ["/", "/transactions", "/cards", "/investments", "/accounts"];
 
@@ -49,6 +51,14 @@ export function AppSidebar({ email }: { email: string }) {
           <p className="text-xs text-muted-foreground mt-1 truncate">{email}</p>
         </div>
         <nav className="flex-1 px-3 py-3 space-y-4 overflow-y-auto">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}
+            className="flex w-full items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Search className="size-4" strokeWidth={1.75} /> Search
+            <kbd className="ml-auto rounded border border-border bg-muted px-1.5 font-sans text-[11px]">⌘K</kbd>
+          </button>
           {GROUPS.map((g) => (
             <div key={g.title} className="space-y-0.5">
               <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">{g.title}</p>

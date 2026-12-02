@@ -1,6 +1,7 @@
 /**
- * Owner actions for stock notes: save (add or edit) and delete a thesis or journal entry. Writes go through the
- * owner's session and RLS, never the service role, and touch only `stock_notes`.
+ * Owner actions for stock notes: save (add or edit) and delete a thesis or journal entry, plus the ticker list for
+ * the ⌘K menu. Everything goes through the owner's session and RLS, never the service role, and writes touch only
+ * `stock_notes`.
  */
 "use server";
 
@@ -44,4 +45,17 @@ export async function deleteNote(id: string, ticker: string | null): Promise<Res
   if (ticker) revalidatePath(`/investments/${ticker}`);
   revalidatePath("/investments");
   return { ok: true };
+}
+
+/** Lists tickers for the ⌘K menu: every security with a ticker (cash excluded) and every ticker with notes. */
+export async function listTickers(): Promise<Array<{ ticker: string; name: string }>> {
+  const { supabase } = await requireOwner();
+  const [{ data: secs }, { data: notes }] = await Promise.all([
+    supabase.from("securities").select("ticker, name, is_cash_equivalent, type").not("ticker", "is", null),
+    supabase.from("stock_notes").select("ticker, title").not("ticker", "is", null),
+  ]);
+  const out = new Map<string, string>();
+  for (const s of secs ?? []) if (!s.is_cash_equivalent && s.type !== "cash") out.set(s.ticker!, s.name ?? "");
+  for (const n of notes ?? []) if (!out.has(n.ticker!)) out.set(n.ticker!, n.title);
+  return [...out].map(([ticker, name]) => ({ ticker, name })).sort((a, b) => a.ticker.localeCompare(b.ticker));
 }
