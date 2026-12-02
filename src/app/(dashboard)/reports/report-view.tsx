@@ -88,7 +88,8 @@ export function ReportView({ facts: f, stored, prev, next, history }: {
             />
             <KpiTile label="Net" value={moneyDelta(f.net)} sub="income minus spending" />
             <KpiTile
-              label="Savings rate" value={f.savingsRate === null || f.savingsRate < -1 ? "-" : `${Math.round(f.savingsRate * 100)}%`}
+              label="Savings rate"
+              value={f.savingsRate === null || f.savingsRate < -1 ? "-" : `${Math.round(f.savingsRate * 100)}%`}
               sub={f.p2p.count ? `${money(f.p2p.total)} to or from people` : undefined}
             />
           </section>
