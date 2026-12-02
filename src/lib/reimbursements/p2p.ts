@@ -43,7 +43,8 @@ export interface P2P {
 
 /**
  * Memo keywords and emoji mapped to a primary category. First match wins: rent, gifts and trips sit above
- * food, so "bday dinner" is a gift and "ski trip food" is travel, and food sits above "uber".
+ * food, so "bday dinner" is a gift and "ski trip food" is travel, medical sits above food ("flu shot"), and food
+ * sits above "uber". A bare "trip" is no keyword, since "costco trip" is groceries.
  */
 const MEMO_LEXICON: Array<[RegExp, string]> = [
   [
@@ -51,15 +52,16 @@ const MEMO_LEXICON: Array<[RegExp, string]> = [
     "RENT_AND_UTILITIES",
   ],
   [/\b(b-?day|birthday|gifts?|present|congrats|graduation|toy)\b|[🎂🎁🎓🎉🥳]/iu, "GENERAL_MERCHANDISE"],
-  [
-    /\b(airbnb|hotel|flights?|trip|vrbo|hostel|cabin|tahoe|vegas|ski\w*|miami|yosemite|island)\b|[✈🏨🏖⛷🏔]/iu,
-    "TRAVEL",
-  ],
+  [new RegExp(
+    "\\b(airbnb|hotel|flights?|road ?trip|ski ?trip|vrbo|hostel|cabin|tahoe|vegas|ski|skiing|skis|lift tickets?|" +
+        "miami|yosemite|island)\\b|[✈🏨🏖⛷🏔]", "iu",
+  ), "TRAVEL"],
+  [/\b(meds?|medicine|dramamine|pharmacy|doctor|dentist|copay|flu ?shots?|vaccines?)\b|[💊]/iu, "MEDICAL"],
   [new RegExp(
     "\\b(dinner|lunch|brunch|breakfast|food|gr[io]cer\\w*|costco|safeway|pizza|sush\\w*|ramen|boba|coffee|latte|" +
         "drinks?|bar|beer|tacos?|k?bbq|hot ?pot|doordash|uber ?eats|takeout|dessert|noodles?|mein|chipotle|" +
         "popeyes|dosa|salad|sammich|sandwich|chicken|kimch\\w*|watermelon|snacks?|yum+|protein|milk|yogurt|" +
-        "tiffins?|zhangliang\\w*|malatang|shots?|paratha|curry|pho|dumplings?|wings?|burgers?|brekky)\\b|" +
+        "tiffins?|zhangliang\\w*|malatang|paratha|curry|pho|dumplings?|wings?|burgers?|brekky)\\b|" +
         "[🍕🍜🍣🍔🌮🍻🍺🍷🧋☕🍱🥘🍝🍦🥡🍗🥟🛒🍉🥩🍹🍾🐓🥓🧀🍲]", "iu",
   ), "FOOD_AND_DRINK"],
   [
@@ -70,7 +72,6 @@ const MEMO_LEXICON: Array<[RegExp, string]> = [
     "\\b(tickets?|tix|concert|movie|show|festival|museum|bowling|karaoke|arcade|poker|gambl\\w*|catan+|pool|" +
         "disney|nintendo|pokemon|golf|board ?game)\\b|[🎟🎫🎬🎤🎳🎢🎶⛳♠]", "iu",
   ), "ENTERTAINMENT"],
-  [/\b(meds?|medicine|dramamine|pharmacy|doctor|dentist|copay)\b|[💊]/iu, "MEDICAL"],
   [/\b(spa|massage\w*|haircut|nails|salon)\b|[💇💅]/iu, "PERSONAL_CARE"],
 ];
 
@@ -167,25 +168,46 @@ export function walletLine(text: string): { person: string; memo: string } | nul
   return m ? { person: m[1]!.trim(), memo: m[2]!.trim() } : null;
 }
 
+/** Wallet lines made only of words that describe moving cash ("Standard Transfer", "Bank Withdrawal"). */
+const CASH_MOVE = new RegExp("^(?:(?:transfer|withdrawal|deposit|bank|instant|standard|add|added|cash|money|to|" +
+  "from|venmo|paypal|card|debit|balance|crypto|bitcoin|purchase|refund|reward|interest|fee|out|in|the|a|of|" +
+  "funds?)\\s*)+$", "i");
+
+/**
+ * Tells whether a Plaid wallet row without a quoted line is proven not to be a payment to a person: Plaid
+ * names a merchant, marketplace or bank as the counterparty, it is a cash move to or from the wallet (a transfer
+ * category with the wallet as counterparty and only cash words), or it is a crypto trade (an amount of coins).
+ */
+function notPerson(t: P2PFields, cps: Array<{ name?: string; type?: string }>): boolean {
+  if (cps.some((c) => /^(merchant|marketplace|financial_institution)$/.test(c.type ?? ""))) return true;
+  const words = t.raw_description.replace(/[^A-Za-z ]/g, " ").trim();
+  if (/^TRANSFER_(IN|OUT)$/.test(t.plaid_pfc_primary ?? "") && CASH_MOVE.test(words)) return true;
+  return /\b\d+\.\d{4,}\b/.test(t.raw_description);
+}
+
 /**
  * Classifies a row as a person-to-person payment and extracts the counterparty and memo.
- * Wallet rows (Venmo, PayPal, Cash App balance accounts) count unless they are merchant purchases;
- * bank rows count only when they are Zelle lines. Bank-side VENMO lines are funding or cash-out legs
- * of the wallet, not payments from a person, so they return null.
+ * Wallet rows (Venmo, PayPal, Cash App balance accounts) count unless they are proven purchases, cash moves
+ * or crypto trades; bank rows count only when they are Zelle lines. Bank-side VENMO lines are funding or
+ * cash-out legs of the wallet, not payments from a person, so they return null. A Plaid wallet row that is
+ * neither proven nor quoted counts as a person, so a friend's name never reaches the merchant cache or the LLM.
  */
 export function p2pOf(t: P2PFields): P2P | null {
   if (t.is_transfer) return null;
   const raw = (t.raw ?? {}) as {
-    note?: unknown; type?: unknown; counterparties?: Array<{ name?: string; type?: string }>;
+    note?: unknown; type?: unknown; original_description?: unknown;
+    counterparties?: Array<{ name?: string; type?: string }> | null;
   };
   const wallet = /venmo|paypal|cash ?app/i.exec(t.institution)?.[0].toLowerCase().replace(" ", "");
   const zelle = /\bzelle\b/i.test(t.raw_description);
   if (!zelle && !(wallet && t.account_kind === "depository")) return null;
-  // A Plaid wallet row has no export `type`; its quoted line is the proof, whatever merchant Plaid guessed.
-  const line = !zelle && typeof raw.type !== "string" ? walletLine(t.raw_description) : null;
-  // Without a quoted line, a Plaid wallet row is a cash-out, a crypto buy or a purchase, never a person.
-  if (!zelle && !line && typeof raw.type !== "string" && t.plaid_pfc_primary) return null;
-  if (!zelle && !line) {
+  // A Plaid wallet row has no export `type`; its quoted line is the proof, whatever merchant Plaid guessed. Rows
+  // synced before the quoted line was kept carry it only in Plaid's original description.
+  const plaid = !zelle && typeof raw.type !== "string";
+  const od = typeof raw.original_description === "string" ? raw.original_description : "";
+  const line = plaid ? walletLine(t.raw_description) ?? (od ? walletLine(od) : null) : null;
+  if (plaid && !line && t.plaid_pfc_primary && notPerson(t, raw.counterparties ?? [])) return null;
+  if (!zelle && !line && !(plaid && t.plaid_pfc_primary)) {
     const type = typeof raw.type === "string" ? raw.type.trim() : "";
     const p2pType = wallet === "venmo" ? /^(payment|charge)$/i : /general payment|mobile payment|friends|received/i;
     if (type && !p2pType.test(type)) return null;

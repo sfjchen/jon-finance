@@ -23,6 +23,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { categoryById, primaryOf } from "@/lib/categories";
 import { money, shortDate } from "@/lib/format";
+import { BULK } from "@/lib/reimbursements/match";
 import type { EvidenceRow, LinkItem, PaymentItem, ReviewModel } from "@/lib/reimbursements/review";
 import { cn } from "@/lib/utils";
 import {
@@ -142,15 +143,24 @@ function GroupHead({ g, open, onToggle, note, children }: {
     <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-2 py-1.5">
       <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
         {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-        <span className="truncate text-[13px] font-medium">{g.title}</span>
+        <span className="max-w-[12rem] truncate lg:shrink-0 text-[13px] font-medium">{g.title}</span>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           {g.items.length} · <Amount value={g.total} />
         </span>
-        {note ? <span className="hidden truncate text-[11px] text-muted-foreground xl:inline">· {note}</span> : null}
+        {note ? <span className="hidden min-w-0 truncate text-[11px] text-muted-foreground lg:inline">· {note}</span> :
+          null}
       </button>
       {children}
     </div>
   );
+}
+
+/**
+ * Keys a link item for hiding by its state, repayment and purchase, so a repayment that comes back as "No link"
+ * after a reject is a new item and shows again.
+ */
+function linkKey(l: LinkItem): string {
+  return `l:${l.state}:${l.repaymentId}:${l.expense?.id ?? ""}`;
 }
 
 /** Renders the whole workspace from the server's review model. */
@@ -168,7 +178,7 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
 
   const payments = useMemo(() => review.payments.filter((p) => p.open === (pFilter === "open") &&
     !hidden.has(`p:${p.id}`)), [review.payments, pFilter, hidden]);
-  const links = useMemo(() => review.links.filter((l) => l.state === lFilter && !hidden.has(`l:${l.repaymentId}`)),
+  const links = useMemo(() => review.links.filter((l) => l.state === lFilter && !hidden.has(linkKey(l))),
     [review.links, lFilter, hidden]);
   const pGroups = useMemo(() => groupOf(payments, by, (p) => p.suggestion?.confidence ?? 0), [payments, by]);
   const lGroups = useMemo(() => groupOf(links, by, (l) => l.score ?? l.candidates[0]?.score ?? 0), [links, by]);
@@ -212,9 +222,10 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
     if (!picked.length) return;
     const notSp = category === "NOT_SPENDING";
     const label = `${notSp ? "Not spending" : "Sorted"}: ${picked.length} payment${picked.length > 1 ? "s" : ""}`;
+    const bulk = picked.length > 1;
     act(picked.map((x) => `p:${x.p.id}`), label,
-      () => (notSp ? notSpending({ ids: picked.map((x) => x.p.id) }) :
-        sortPayments({ items: picked.map((x) => ({ id: x.p.id, category: x.cat })) })),
+      () => (notSp ? notSpending({ ids: picked.map((x) => x.p.id), bulk }) :
+        sortPayments({ items: picked.map((x) => ({ id: x.p.id, category: x.cat })), bulk })),
       () => restorePayments({ items: picked.map((x) => priorOf(x.p)) }));
   };
 
@@ -227,15 +238,17 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
     const fresh = items.filter((l) => !l.expense && l.candidates[0] && status === "confirmed");
     if (!ready.length && !fresh.length) return;
     const n = ready.length + fresh.length;
-    act([...ready, ...fresh].map((l) => `l:${l.repaymentId}`),
+    // 1 click on many links is stored as a bulk accept, which calibration counts as no evidence.
+    const tag = (reasons: string[]) => (n > 1 && status === "confirmed" ? [...reasons, BULK] : reasons);
+    act([...ready, ...fresh].map(linkKey),
       `${status === "confirmed" ? "Linked" : "Rejected"}: ${n} repayment${n > 1 ? "s" : ""}`,
       () => decideLinks({
         items: [
-          ...ready.map((l) => decisionOf(l, status, "user")),
+          ...ready.map((l) => ({ ...decisionOf(l, status, "user"), reasons: tag(l.reasons) })),
           ...fresh.map((l) => ({
             expenseId: l.candidates[0]!.id, repaymentId: l.repaymentId, source: "user" as const,
             amount: Math.min(l.amount, -l.candidates[0]!.amount), status: "confirmed" as const,
-            score: l.candidates[0]!.score, reasons: l.candidates[0]!.reasons,
+            score: l.candidates[0]!.score, reasons: tag(l.candidates[0]!.reasons),
           })),
         ],
       }),
@@ -250,10 +263,14 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
       });
   };
 
-  const toggleFamily = (personKey: string, on: boolean) => start(async () => {
+  const toggleFamily = (personKey: string, on: boolean): void => start(async () => {
     const res = await setFamily({ personKey, on });
     if (!res.ok) toast.error(res.error);
-    else toast.success(res.note ?? "Saved");
+    else {
+      toast.success(res.note ?? "Saved", {
+        duration: 8000, action: { label: "Undo", onClick: () => toggleFamily(personKey, !on) },
+      });
+    }
   });
 
   useEffect(() => {
@@ -321,7 +338,7 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
   const count = (f: (x: PaymentItem) => boolean) =>
     review.payments.filter((p) => f(p) && !hidden.has(`p:${p.id}`)).length;
   const lCount = (s: LinkItem["state"]) =>
-    review.links.filter((l) => l.state === s && !hidden.has(`l:${l.repaymentId}`)).length;
+    review.links.filter((l) => l.state === s && !hidden.has(linkKey(l))).length;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -431,9 +448,18 @@ export function ReviewWorkspace({ review, family }: { review: ReviewModel; famil
             {pGroups.map((g) => {
               const gk = `p${g.key}`, open = expanded.has(gk);
               const withSugg = g.items.filter((p) => p.suggestion || p.category_id);
+              // Names what the group ✓ would file, the most common suggestion first, instead of 1 row's chip.
+              const votes = new Map<string, number>();
+              for (const p of withSugg) {
+                const c = p.suggestion?.category ?? p.category_id!;
+                votes.set(c, (votes.get(c) ?? 0) + 1);
+              }
+              const top = [...votes].sort((a, b) => b[1] - a[1])[0];
+              const more = votes.size > 1 ? ` +${votes.size - 1} more` : "";
+              const note = top ? `→ ${categoryById(top[0])?.name ?? top[0]}${more}` : "no suggestion";
               return (
                 <div key={g.key}>
-                  <GroupHead g={g} open={open} onToggle={() => toggle(gk)} note={g.items[0]?.chips[0]}>
+                  <GroupHead g={g} open={open} onToggle={() => toggle(gk)} note={note}>
                     {withSugg.length ? (
                       <Button
                         size="xs" variant="ghost" onClick={() => sortItems(withSugg)} title="Accept each suggestion"

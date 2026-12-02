@@ -103,8 +103,9 @@ export interface Guess {
 
 /**
  * Suggests a category for a payment to a person, strongest evidence first: a memo keyword or emoji
- * (0.7), a memo word the owner sorted the same way before (0.65 after 2 decisions, 0.55 after 1), the category most of the payment's event
- * points at (0.55, needs `t` and `ctx`), then the payee's usual category (0.5). `fileGuess` decides which
+ * (0.7), a memo word the owner sorted the same way before (0.65 at weight 4, which takes 2+ separate payments,
+ * else 0.55), the category most of the payment's event points at (0.55, needs `t` and `ctx`), then the payee's
+ * usual category (0.5). `fileGuess` decides which
  * guesses are filed and which wait in the review queue as suggestions.
  */
 export function guessP2P(p: P2P, l: Learned, t?: MatchTxn, ctx?: Context): Guess | null {
@@ -147,21 +148,27 @@ export function guessP2P(p: P2P, l: Learned, t?: MatchTxn, ctx?: Context): Guess
 }
 
 /**
- * Decides whether a guess is filed without review. A kind the owner decided 10+ times is filed when they
- * accepted 90%+ of it; otherwise a guess of 0.6 or more is filed.
+ * Decides whether a guess is filed without review. Outing and usual-person guesses never are: a person's other
+ * payments make their record look better than it is. For memo guesses, a kind the owner decided 10+ times is
+ * filed when they accepted 90%+ of it; otherwise a guess of 0.6 or more is filed.
  */
 export function fileGuess(g: Guess, calib: Map<string, Tally>): boolean {
-  return trusted(calib.get(g.kind), g.confidence >= 0.6);
+  return g.kind !== "event" && g.kind !== "person" && trusted(calib.get(g.kind), g.confidence >= 0.6);
 }
+
+/** The confidence a category set in a 1-click bulk accept is stored with, so calibration can leave it out. */
+export const BULK_CONFIDENCE = 0.99;
 
 /**
  * Counts how often the owner kept the engine's guess, per kind of evidence: for every payment to a person
- * the owner categorized, it reruns the guess without that row's own lesson and compares primary categories.
+ * the owner categorized one at a time, it reruns the guess without that row's own lesson and compares primary
+ * categories. Bulk accepts are left out, since 1 click on 10 rows is 1 decision.
  */
 export function calibrateCategories(txns: MatchTxn[], ctx: Context = buildContext(txns)): Map<string, Tally> {
   const out = new Map<string, Tally>();
   for (const t of txns) {
-    const p = t.amount < 0 && t.category_source === "user" ? p2pOf(t) : null;
+    const p = t.amount < 0 && t.category_source === "user" && t.category_confidence !== BULK_CONFIDENCE ?
+      p2pOf(t) : null;
     const g = p && guessP2P(p, learnP2P(txns, t.id), t, ctx);
     if (!g) continue;
     const tally = out.get(g.kind) ?? { yes: 0, no: 0 };
@@ -174,7 +181,11 @@ export function calibrateCategories(txns: MatchTxn[], ctx: Context = buildContex
 
 const BACK = "same person sent the same amount back", PEERS = "same share from others";
 const GROUP = "several people paid right after", NAMES = "memo names merchant", LIKE = "memo resembles merchant";
-const THEIRS = "payment you sent to someone";
+const THEIRS = "payment you sent to someone", FITS = "memo fits category", ELSEWHERE = "memo points elsewhere";
+/** Meal words too common to tie a payment sent to one person to money back from another. */
+const MEALS = /^(dinners?|lunch|brunch|breakfast|food|drinks|coffee|groceries|snacks)$/;
+/** Added to a link's reasons when the owner confirmed it with others in 1 click; calibration leaves it out. */
+export const BULK = "bulk accept";
 /** A payment sent to someone counts as the owner's own purchase only from this size (rent sent to a landlord). */
 const THEIRS_MIN = 200;
 
@@ -206,10 +217,17 @@ export function rankExpenses(
     if (!/^(depository|credit)$/.test(e.account_kind)) continue;
     if (!ep && !isPurchase(e, o.minExpense)) continue;
     const gap = Date.parse(r.posted_date) / 86_400_000 - dayOf(e);
+    // The category the purchase is for: a payment's own memo, else the row's category.
+    const eCat = (ep && memoHit(ep.memo)?.category) || primaryOf(e.category_id)?.id;
+    const clash = !!memoCat && !!eCat && memoCat !== eCat;
+    // A wash needs memos that agree: $20 "tix" back is not the return of a $20 "pizza" payment.
     const back = !!who && ep?.personKey === who && Math.abs(total - r.amount) < 0.01 &&
-      Math.abs(gap) <= WASH_DAYS;
+      Math.abs(gap) <= WASH_DAYS && !clash;
     if (!back && (gap < -o.beforeDays || gap > o.afterDays)) continue;
-    const theirs = !!ep && !back && ![...tokens(ep.memo)].some((w) => memoTok.has(w));
+    // A payment sent to someone else counts as the owner's purchase when it shares a specific memo word (5+
+    // letters, not a meal like "dinner" that recurs every week) with the repayment.
+    const theirs = !!ep && !back &&
+      ![...tokens(ep.memo)].some((w) => memoTok.has(w) && w.length >= 5 && !MEALS.test(w));
 
     const reasons: string[] = [];
     const split = r.amount > total + 0.01 ? null : splitOf(total, r.amount);
@@ -226,13 +244,13 @@ export function rankExpenses(
     } else if (named) {
       memo = 0.85;
       reasons.push(LIKE);
-    } else if (memoCat && memoCat === primaryOf(e.category_id)?.id) {
+    } else if (memoCat && memoCat === eCat) {
       memo = 0.7;
-      reasons.push("memo fits category");
-    } else if (memoCat && e.category_id && !ep) {
+      reasons.push(FITS);
+    } else if (clash) {
       memo = 0;
       penalty = 0.15;
-      reasons.push("memo points elsewhere");
+      reasons.push(ELSEWHERE);
     }
 
     const date = gap < 0 ? 0.7 : gap <= 7 ? 1 - 0.01 * gap : 0.93 - 0.63 * ((gap - 7) / (o.afterDays - 7));
@@ -279,7 +297,7 @@ export interface ExistingLink {
 export function calibrateLinks(existing: ExistingLink[]): Map<string, Tally> {
   const out = new Map<string, Tally>();
   for (const l of existing) {
-    if (l.source !== "user" || l.status === "suggested" || !l.reasons?.length) continue;
+    if (l.source !== "user" || l.status === "suggested" || !l.reasons?.length || l.reasons.includes(BULK)) continue;
     const k = linkKind(l.reasons), tally = out.get(k) ?? { yes: 0, no: 0 };
     if (l.status === "confirmed") tally.yes++;
     else tally.no++;
@@ -324,16 +342,23 @@ export function matchReimbursements(
 
   const byId = ctx.byId;
   const ranks = new Map<string, Scored[]>(), peers = new Map<string, Set<string>>();
+  const addPeer = (eid: string, r: MatchTxn) => {
+    const k = `${eid}|${r.amount.toFixed(2)}`;
+    peers.set(k, (peers.get(k) ?? new Set()).add(p2pOf(r)!.personKey));
+  };
+  // A confirmed full share from someone is a peer too, so the 2nd roommate's rent share still sees the 1st.
+  for (const l of existing) {
+    const r = byId.get(l.repayment_id);
+    if (l.status === "confirmed" && r && p2pOf(r) && Math.abs(r.amount - l.amount) < 0.01) addPeer(l.expense_id, r);
+  }
   for (const r of txns) {
     if (r.amount <= 0 || r.posted_date < since || linked.has(r.id) || !p2pOf(r)) continue;
     const list = rankExpenses(r, txns, o, false, ctx);
     if (!list.length) continue;
     ranks.set(r.id, list);
-    for (const s of list) {
-      if (!s.n) continue;
-      const k = `${s.expense_id}|${r.amount.toFixed(2)}`;
-      peers.set(k, (peers.get(k) ?? new Set()).add(p2pOf(r)!.personKey));
-    }
+    // Only a repayment's best purchase counts it as a peer, so an unrelated $25 weeks later is not one.
+    const top = list[0]!;
+    if (top.n) addPeer(top.expense_id, r);
   }
   for (const [rid, list] of ranks) {
     for (const s of list) {
@@ -376,10 +401,13 @@ export function matchReimbursements(
     if (linked.has(rid) || s.score < o.suggest || room < 0.01) continue;
     const full = byId.get(rid)!.amount, amount = Math.round(Math.min(full, room) * 100) / 100;
     const has = (x: string) => s.reasons.includes(x), tally = calib.get(linkKind(s.reasons));
-    const peerProof = has(PEERS) && s.reasons.some((x) => /^clean/.test(x)) && s.score >= 0.8;
+    // Peers prove a link only with a memo that names the merchant or fits its category, and a memo that points
+    // at another category stops every proof.
+    const peerProof = has(PEERS) && s.reasons.some((x) => /^clean/.test(x)) && s.score >= 0.8 &&
+      (has(NAMES) || has(LIKE) || has(FITS));
     const fixed = (has(NAMES) || has(BACK) || peerProof) && s.score >= o.autoConfirm;
     const learned = (tally?.yes ?? 0) + (tally?.no ?? 0) >= CALIBRATE_MIN;
-    const proof = trusted(tally, fixed) && (!learned || s.score >= o.suggest + 0.15);
+    const proof = !has(ELSEWHERE) && trusted(tally, fixed) && (!learned || s.score >= o.suggest + 0.15);
     const sure = proof && s.score - next >= o.margin && amount === full;
     linked.add(rid);
     left.set(s.expense_id, room - amount);

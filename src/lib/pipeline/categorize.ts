@@ -4,8 +4,10 @@ import type { AdminClient } from "@/lib/supabase/admin";
 import { resolvePlaidCategory } from "@/lib/categories";
 import { displayNameFromNorm } from "@/lib/pipeline/normalize";
 import { classifyMerchants, type MerchantToClassify } from "@/lib/llm/gemini";
-import { calibrateCategories, fileGuess, guessP2P, learnP2P, p2pOf } from "@/lib/reimbursements/match";
-import { buildContext } from "@/lib/reimbursements/context";
+import {
+  calibrateCategories, fileGuess, guessP2P, learnP2P, p2pOf, type Learned, type MatchTxn,
+} from "@/lib/reimbursements/match";
+import { buildContext, type Tally } from "@/lib/reimbursements/context";
 import { loadMatchTxns } from "@/lib/pipeline/reimbursements";
 import { isoDate } from "@/lib/format";
 import type { Tables } from "@/types/database";
@@ -13,7 +15,8 @@ import type { Tables } from "@/types/database";
 type Txn = Pick<
   Tables<"transactions">,
   "id" | "account_id" | "amount" | "raw_description" | "merchant_raw" | "merchant_norm" | "merchant_id" |
-  "category_id" | "category_source" | "plaid_pfc_primary" | "plaid_pfc_detailed" | "plaid_pfc_confidence" | "is_transfer" | "needs_review" | "raw"
+  "category_id" | "category_source" | "plaid_pfc_primary" | "plaid_pfc_detailed" | "plaid_pfc_confidence" | "is_transfer" | "needs_review" | "raw" |
+  "category_confidence" | "posted_date" | "authorized_date"
 >;
 type Rule = Tables<"category_rules">;
 type Merchant = Pick<Tables<"merchants">, "id" | "normalized_name" | "display_name" | "category_id" | "source" | "confidence" | "locked">;
@@ -34,17 +37,41 @@ function ruleMatches(rule: Rule, t: Txn): boolean {
   return hay.toUpperCase().includes(rule.pattern.toUpperCase());
 }
 
+/** What the engine learned from 2 years of payments to people: the owner's choices and their record per kind. */
+export interface Learning {
+  history: MatchTxn[];
+  learned: Learned;
+  calib: Map<string, Tally>;
+}
+
+/**
+ * Loads 2 years of rows and learns from them. A sync that categorizes several Items loads this once and passes
+ * it to each `categorizePending` call.
+ */
+export async function loadLearning(db: AdminClient): Promise<Learning> {
+  const history = await loadMatchTxns(db, isoDate(new Date(Date.now() - 730 * 86_400_000))).catch(() => []);
+  return { history, learned: learnP2P(history), calib: calibrateCategories(history) };
+}
+
+/** A wallet (Venmo, PayPal, Cash App) row that Plaid does not tie to a merchant may name a person. */
+const WALLET = /venmo|paypal|cash ?app/i;
+
 /**
  * Categorize every transaction whose category_source is 'none' (or all when `force`).
  * Order: user-locked merchant → rule → person-to-person → merchant cache → Plaid PFC (high confidence) → LLM → review.
  * Person-to-person rows (Venmo, Zelle) stop at their own step: a friend's name is not a merchant and never goes to the LLM.
  * `p2pOnly` touches person-to-person rows alone (no merchant cache writes, no LLM): the review page runs it after each
- * owner decision, so what the engine just learned files the payments it is now sure about.
+ * owner decision, so what the engine just learned files the payments it is now sure about. `learning` skips
+ * reloading 2 years of rows; the rows this call categorizes are added to its context. A wallet row that is
+ * neither a payment to a person nor tied to a merchant waits for review instead of going to the LLM. Rows whose
+ * category would not change are not rewritten, so a suggestion waiting for review is written once.
  */
-export async function categorizePending(db: AdminClient, opts: { force?: boolean; p2pOnly?: boolean } = {}) {
+export async function categorizePending(
+  db: AdminClient, opts: { force?: boolean; p2pOnly?: boolean; learning?: Learning } = {},
+) {
   const query = db
     .from("transactions")
-    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw")
+    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw, category_confidence, posted_date, authorized_date")
     .is("superseded_by", null)
     .order("posted_date", { ascending: false })
     .limit(2000);
@@ -59,15 +86,19 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
   ]);
   const merchantByNorm = new Map<string, Merchant>((merchants ?? []).map((m) => [m.normalized_name, m]));
 
-  // Past decisions on payments to people (2 years) steer the suggestions for new ones; the same rows give each
-  // payment its context (events, per-person history) and the owner's acceptance rate per kind of evidence.
-  const history = await loadMatchTxns(db, isoDate(new Date(Date.now() - 730 * 86_400_000))).catch(() => []);
-  const learned = learnP2P(history), ctx = buildContext(history), calib = calibrateCategories(history, ctx);
+  // Past decisions on payments to people (2 years) steer the suggestions for new ones; the same rows, plus the
+  // ones being categorized, give each payment its context (events, per-person history).
+  const { history, learned, calib } = opts.learning ?? await loadLearning(db);
   const { data: accts } = await db.from("accounts").select("id, kind, institution_name");
   const accountById = new Map((accts ?? []).map((a) => [a.id, a]));
   const acctOf = (id: string) => ({
     institution: accountById.get(id)?.institution_name ?? "", account_kind: accountById.get(id)?.kind ?? "other",
   });
+  const known = new Set(history.map((h) => h.id));
+  const ctx = buildContext([...history, ...txns.filter((t) => !known.has(t.id)).map((t): MatchTxn => ({
+    ...t, ...acctOf(t.account_id), amount: Number(t.amount),
+    category_confidence: t.category_confidence === null ? null : Number(t.category_confidence),
+  }))]);
 
   type Update = { id: string; category_id: string | null; category_source: Txn["category_source"]; category_confidence: number | null; merchant_id: string | null; needs_review: boolean; is_transfer?: boolean; is_excluded?: boolean };
   const updates: Update[] = [];
@@ -75,20 +106,22 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
   const ruleHits = new Map<string, number>();
 
   for (const t of txns) {
+    const p = t.is_transfer ? null : p2pOf({ ...t, ...acctOf(t.account_id) });
+    if (opts.p2pOnly && !p) continue;
     if (t.is_transfer) {
       updates.push({ id: t.id, category_id: t.category_id, category_source: "transfer", category_confidence: 1, merchant_id: t.merchant_id, needs_review: false });
       continue;
     }
     const m = merchantByNorm.get(t.merchant_norm);
 
-    // 1. user-locked merchant
-    if (m?.locked && m.category_id) {
+    // 1. user-locked merchant (a payment to a person is never one: its "merchant" is the person)
+    if (m?.locked && m.category_id && !p) {
       updates.push({ id: t.id, category_id: m.category_id, category_source: "user", category_confidence: 1, merchant_id: m.id, needs_review: false });
       continue;
     }
     // 2. rules
     const rule = (rules ?? []).find((r) => ruleMatches(r, t));
-    if (rule && !(opts.p2pOnly && !p2pOf({ ...t, ...acctOf(t.account_id) }))) {
+    if (rule) {
       ruleHits.set(rule.id, (ruleHits.get(rule.id) ?? 0) + 1);
       updates.push({
         id: t.id, category_id: rule.category_id, category_source: "rule", category_confidence: 1, merchant_id: m?.id ?? null, needs_review: false,
@@ -98,7 +131,6 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
     }
     // 3. person-to-person: an inflow is not income (a confirmed reimbursement link nets it against the purchase),
     //    an outflow takes its category from the memo or from what the owner chose before, else waits in review.
-    const p = p2pOf({ ...t, ...acctOf(t.account_id) });
     if (p) {
       const g = Number(t.amount) > 0 ?
           { category: "TRANSFER_IN_OTHER_TRANSFER_IN", confidence: 0.7 } :
@@ -114,7 +146,6 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       continue;
     }
 
-    if (opts.p2pOnly) continue;
     // 4. merchant cache
     if (m?.category_id && m.source !== "none") {
       const conf = Number(m.confidence ?? 0.8);
@@ -128,7 +159,13 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       updates.push({ id: t.id, category_id: plaidCat, category_source: "plaid", category_confidence: plaidConf === "VERY_HIGH" ? 0.95 : 0.85, merchant_id: m?.id ?? null, needs_review: false });
       continue;
     }
-    // 6. collect for LLM
+    // 6. collect for LLM, except a wallet row Plaid does not tie to a merchant, which may carry a person's name
+    const acct = accountById.get(t.account_id);
+    const cps = (t.raw as { counterparties?: Array<{ type?: string }> } | null)?.counterparties ?? [];
+    if (WALLET.test(acct?.institution_name ?? "") && !cps.some((c) => /^(merchant|marketplace)$/.test(c.type ?? ""))) {
+      updates.push({ id: t.id, category_id: null, category_source: "none", category_confidence: null, merchant_id: m?.id ?? null, needs_review: true });
+      continue;
+    }
     const bucket = unresolved.get(t.merchant_norm) ?? { txns: [] };
     bucket.txns.push(t);
     unresolved.set(t.merchant_norm, bucket);
@@ -197,10 +234,17 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
     }
   }
 
-  // Apply updates in chunks.
+  // Apply updates in chunks, skipping rows that would not change.
+  const before = new Map(txns.map((t) => [t.id, t]));
+  const changed = updates.filter((u) => {
+    const t = before.get(u.id);
+    return !t || u.is_transfer !== undefined || u.is_excluded !== undefined || t.category_id !== u.category_id ||
+      t.category_source !== u.category_source || t.needs_review !== u.needs_review || t.merchant_id !== u.merchant_id ||
+      (t.category_confidence === null ? null : Number(t.category_confidence)) !== u.category_confidence;
+  });
   let review = 0;
-  for (let i = 0; i < updates.length; i += 200) {
-    const chunk = updates.slice(i, i + 200);
+  for (let i = 0; i < changed.length; i += 200) {
+    const chunk = changed.slice(i, i + 200);
     await Promise.all(
       chunk.map((u) => {
         const { id, ...rest } = u;
@@ -215,5 +259,5 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
     await db.from("category_rules").update({ hit_count: (data?.hit_count ?? 0) + hits }).eq("id", ruleId);
   }
 
-  return { categorized: updates.length, llm: llmCount, review };
+  return { categorized: changed.length, llm: llmCount, review };
 }

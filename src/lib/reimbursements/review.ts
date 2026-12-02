@@ -82,6 +82,17 @@ export interface ReviewModel {
   calibration: CalibrationRow[];
 }
 
+/**
+ * Builds the family rule's pattern for a person key of 2+ name words: one lookahead per word on the raw
+ * description, so word order is free. The family switch writes and removes exactly this pattern, never a rule
+ * written by hand. Returns null for a key too short to name 1 person.
+ */
+export function familyPattern(key: string): string | null {
+  const words = key.trim().split(" ");
+  if (words.length < 2 || !words.every((w) => /^[A-Z]{2,}$/.test(w))) return null;
+  return words.map((w) => `(?=.*\\b${w}\\b)`).join("") + ".*";
+}
+
 /** Describes a row as a short evidence line: the person and memo for a payment, else the merchant. */
 function evidenceOf(t: MatchTxn, name: (raw: string | null) => string): EvidenceRow {
   const p = p2pOf(t);

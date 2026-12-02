@@ -9,7 +9,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { loadLinks, loadMatchTxns } from "@/lib/load";
-import { MATCH_DEFAULTS, matchReimbursements, p2pOf } from "@/lib/reimbursements/match";
+import { MATCH_DEFAULTS, matchReimbursements } from "@/lib/reimbursements/match";
 
 type Db = SupabaseClient<Database>;
 
@@ -34,7 +34,9 @@ export async function detectReimbursements(
     const cut = daysBefore(MATCH_DEFAULTS.beforeDays);
     const from = daysBefore(MATCH_DEFAULTS.beforeDays + MATCH_DEFAULTS.afterDays);
     const [txns, links] = await Promise.all([loadMatchTxns(db, from), loadLinks(db)]);
-    const inflows = new Set(txns.filter((t) => t.amount > 0 && t.posted_date >= cut && p2pOf(t)).map((t) => t.id));
+    // Every inflow in the window, payment to a person or not: a row that stopped counting as one (a parser fix)
+    // loses the engine's links to it here.
+    const inflows = new Set(txns.filter((t) => t.amount > 0 && t.posted_date >= cut).map((t) => t.id));
     const mine = (l: (typeof links)[number]) => l.source === "auto" && l.status !== "rejected" &&
         inflows.has(l.repayment_id);
     const proposed = matchReimbursements(txns, links.filter((l) => !mine(l)), MATCH_DEFAULTS, cut);

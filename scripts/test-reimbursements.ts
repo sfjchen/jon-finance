@@ -98,7 +98,8 @@ assert.equal(plaidVenmo?.person, "Maya Patel");
 assert.equal(plaidVenmo?.memo, "uber home 🚕");
 assert.equal(p2pOf({
   institution: "Venmo - Personal", account_kind: "depository", raw_description: "Doordash", merchant_raw: "DoorDash",
-  plaid_pfc_primary: "FOOD_AND_DRINK", is_transfer: false, raw: null,
+  plaid_pfc_primary: "FOOD_AND_DRINK", is_transfer: false,
+  raw: { note: null, type: null, counterparties: [{ name: "DoorDash", type: "merchant" }] },
 }), null, "a purchase paid from the Venmo balance is not a payment between people");
 assert.equal(memoCategory("uber eats"), "FOOD_AND_DRINK");
 assert.equal(memoCategory("uber"), "TRANSPORTATION");
@@ -131,9 +132,10 @@ check("“uber”", "UBER", "confirmed", 12); // a rounded third
 check("dinner 🍜", "NOPA RESTAURANT", "confirmed", 50);
 // Right purchase, but the memo does not name it, or there is no memo (Zelle): waits for review.
 check("ZELLE FROM DAVID PARK ON 09/13", "NOPA RESTAURANT", "suggested", 50);
-// Rent paid by Zelle, 2 roommates repay the same third by Zelle with no memo: the matching shares are the proof.
-check("LEE SAM", "PROPERTY MGMT", "confirmed", 800);
-check("ZELLE FROM DAVID PARK ON 10/03", "PROPERTY MGMT", "confirmed", 800);
+// Rent paid by Zelle, 2 roommates repay the same third by Zelle with no memo: matching shares without a memo
+// are a strong suggestion, never proof on their own.
+check("LEE SAM", "PROPERTY MGMT", "suggested", 800);
+check("ZELLE FROM DAVID PARK ON 10/03", "PROPERTY MGMT", "suggested", 800);
 check("tickets", "TICKETMASTER", "suggested", 30); // paid 1 day before the purchase was authorized
 check("lunch 🍔", "SWEETGREEN", "suggested", 15); // 2 equal lunches: the closer one, never auto-confirmed
 // Not reimbursements.
@@ -148,6 +150,7 @@ const review = (memo: string, status: LinkRow["status"]) => {
 };
 review("dinner 🍜", "confirmed");
 review("LEE SAM", "confirmed");
+review("ZELLE FROM DAVID PARK ON 10/03", "confirmed");
 review("lunch 🍔", "rejected");
 const second = matchReimbursements(txns, links);
 assert.ok(second.every((l) => l.status === "suggested"), "confirmed links are never proposed twice");
@@ -182,7 +185,7 @@ const s = summarize(txns, links, shared, new Map([[personKey("LEE SAM"), "Sam Le
 assert.equal(of(s, "NOPA").outstanding, 50);
 assert.equal(of(s, "NOPA").status, "open");
 assert.deepEqual(of(s, "AIRBNB").people.map((p) => [p.person, p.received, p.outstanding]), [["Alex Kim", 200, 0], ["Sam Lee", 0, 200]]);
-assert.equal(of(s, "PROPERTY MGMT").outstanding, 0, "both roommates' thirds were linked by their matching shares");
+assert.equal(of(s, "PROPERTY MGMT").outstanding, 0, "both roommates' thirds were linked");
 assert.equal(of(s, "SAFEWAY").status, "written_off");
 assert.equal(of(s, "COSTCO").status, "settled");
 assert.equal(s.totals.outstanding, 50 + 200);

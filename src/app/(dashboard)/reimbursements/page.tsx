@@ -6,7 +6,7 @@ import { requireOwner } from "@/lib/auth";
 import { isoDate } from "@/lib/format";
 import { loadLinks, loadMatchTxns } from "@/lib/pipeline/reimbursements";
 import { buildContext } from "@/lib/reimbursements/context";
-import { buildReview } from "@/lib/reimbursements/review";
+import { buildReview, familyPattern } from "@/lib/reimbursements/review";
 import { aliasName, summarize, type Share } from "@/lib/reimbursements/summary";
 import { Card } from "@/components/ui/card";
 import { ReimbursementsView } from "./reimbursements-view";
@@ -71,8 +71,11 @@ export default async function ReimbursementsPage() {
   const cutoff = daysAgo(UNMATCHED_DAYS);
   const recent = { ...summary, unmatched: summary.unmatched.filter((u) => u.repayment.posted_date >= cutoff) };
   const review = buildReview(txns, links, recent, (raw) => aliasName(raw, aliasMap), buildContext(txns));
-  // Family rules read back as the sorted name words of their lookaheads, which is the person key.
-  const family = (rules.data ?? []).map((r) => [...r.pattern.matchAll(/\\b([A-Z]+)\\b/gi)]
-    .map((m) => m[1]!.toUpperCase()).sort().join(" ")).filter(Boolean);
+  // Family rules read back as the sorted name words of their lookaheads (the person key); only rules the switch
+  // wrote count, so a rule written by hand is never shown as one it can remove.
+  const family = (rules.data ?? []).map((r) => ({
+    key: [...r.pattern.matchAll(/\\b([A-Z]+)\\b/gi)].map((m) => m[1]!.toUpperCase()).sort().join(" "),
+    pattern: r.pattern,
+  })).filter((f) => familyPattern(f.key) === f.pattern).map((f) => f.key);
   return <ReimbursementsView summary={recent} review={review} family={family} />;
 }

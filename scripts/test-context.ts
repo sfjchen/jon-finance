@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { buildContext, buildEvents, personStats, trusted } from "../src/lib/reimbursements/context";
 import {
-  calibrateCategories, calibrateLinks, fileGuess, guessP2P, learnP2P, linkKind, matchReimbursements, type ExistingLink,
+  BULK, BULK_CONFIDENCE, calibrateCategories, calibrateLinks, fileGuess, guessP2P, learnP2P, linkKind,
+  matchReimbursements, type ExistingLink,
 } from "../src/lib/reimbursements/match";
 import { cleanMemo, memoHit, namesMerchant, p2pOf, tokens, type MatchTxn } from "../src/lib/reimbursements/p2p";
 import { buildReview } from "../src/lib/reimbursements/review";
@@ -42,6 +43,11 @@ assert.equal(memoHit("dinnerrrr")?.word, "dinner", "stretched letters squeeze");
 assert.equal(memoHit("airbnb w alin 🏠")?.category, "TRAVEL", "a word beats an emoji");
 assert.equal(memoHit("🏠")?.category, "RENT_AND_UTILITIES");
 assert.equal(memoHit("sucker"), null);
+for (const m of ["skinny jeans", "skip it", "skittles"]) assert.equal(memoHit(m), null, `"${m}" is not skiing`);
+assert.equal(memoHit("skiing")?.category, "TRAVEL");
+assert.equal(memoHit("ski trip")?.category, "TRAVEL");
+assert.equal(memoHit("costco trip")?.category, "FOOD_AND_DRINK", "a bare trip is no travel keyword");
+assert.equal(memoHit("flu shot")?.category, "MEDICAL", "a shot at the pharmacy is not a drink");
 assert.ok(!tokens("thx bro lol").size, "filler words carry nothing");
 
 // ---- Fuzzy merchant names -----------------------------------------------------------------------------
@@ -89,8 +95,8 @@ const guess = guessP2P(p2pOf(quiet)!, learnP2P([]), quiet, ctx);
 assert.equal(guess?.category, "TRAVEL", "an outflow with no memo takes its outing's category");
 assert.equal(guess?.kind, "event");
 assert.equal(fileGuess(guess!, new Map()), false, "an event guess is a suggestion until the owner trusts it");
-assert.equal(fileGuess(guess!, new Map([["event", { yes: 10, no: 0 }]])), true, "10 kept event guesses file the next");
-assert.equal(fileGuess(guess!, new Map([["event", { yes: 8, no: 2 }]])), false);
+assert.equal(fileGuess(guess!, new Map([["event", { yes: 10, no: 0 }]])), false,
+  "an outing guess never files, since a person's other payments inflate its record");
 assert.equal(guessP2P(p2pOf(later)!, learnP2P([]), later, ctx)?.kind, "memo keyword", "the memo outranks an event");
 const memoKw = guessP2P(p2pOf(ski1)!, learnP2P([]))!;
 assert.equal(fileGuess(memoKw, new Map([["memo keyword", { yes: 7, no: 3 }]])), false, "70% kept stops auto-filing");
@@ -153,6 +159,62 @@ const mixed = [...Array.from({ length: 7 }, (_, i) => ({ ...share(i, "confirmed"
   ...Array.from({ length: 3 }, (_, i) => ({ ...share(i + 7, "rejected"), reasons: ["memo names merchant"] }))];
 assert.equal(matchReimbursements([lunch, named], [])[0]?.status, "confirmed");
 assert.equal(matchReimbursements([lunch, named], mixed)[0]?.status, "suggested", "70% kept stops auto-confirming");
+
+// ---- Plaid wallet rows without a quoted line ---------------------------------------------------------------
+const plaidRow = (desc: string, pfc: string, raw: object) => p2pOf({
+  institution: "Venmo - Personal", account_kind: "depository", raw_description: desc, merchant_raw: null,
+  plaid_pfc_primary: pfc, is_transfer: false, raw: { note: null, type: null, ...raw },
+});
+assert.equal(plaidRow("Jane Doe", "FOOD_AND_DRINK", { counterparties: [] })?.person, null,
+  "an unproven row counts as a person (it never reaches the LLM), even with no name to show");
+assert.ok(plaidRow("Jane Doe", "FOOD_AND_DRINK", { counterparties: [] }), "an unproven row is a payment");
+const old = plaidRow("Jane Doe", "FOOD_AND_DRINK", { original_description: 'Jane Doe "tacos"', counterparties: [] });
+assert.deepEqual([old?.person, old?.memo], ["Jane Doe", "tacos"], "the quoted line is read from the original too");
+assert.equal(plaidRow("Standard Transfer", "TRANSFER_OUT", { counterparties: [{ type: "payment_app" }] }), null,
+  "a cash-out is no person");
+assert.equal(plaidRow("Sold 0.00892687 ETH", "INCOME", { counterparties: [] }), null, "a crypto trade is no person");
+assert.equal(plaidRow("Lyft", "TRANSPORTATION", { counterparties: [{ name: "Lyft", type: "merchant" }] }), null);
+
+// ---- Links: weak evidence never confirms ------------------------------------------------------------------
+const tapas = card("TAPAS BAR", 60, "2026-10-01", "FOOD_AND_DRINK_RESTAURANT");
+const quietPeers = [tapas, venmo("Ma Ro", "", 20, "2026-10-02"), venmo("Ne So", "", 20, "2026-10-03")];
+const qp = matchReimbursements(quietPeers, [], undefined, "", buildContext(quietPeers));
+assert.ok(qp.length === 2 && qp.every((l) => l.reasons.includes("same share from others") && l.status === "suggested"),
+  "2 equal shares with no memo are a suggestion");
+const fedPeers = [tapas, venmo("Ma Ro", "dinner", 20, "2026-10-02"), venmo("Ne So", "dinner", 20, "2026-10-03")];
+assert.ok(matchReimbursements(fedPeers, [], undefined, "", buildContext(fedPeers))
+  .every((l) => l.status === "confirmed"), "equal shares with a memo that fits the purchase confirm");
+const tix = venmo("Ot Pi", "concert tix", -180, "2026-10-05"), rentBack = venmo("Ot Pi", "rent", 180, "2026-10-10");
+assert.ok(!matchReimbursements([tix, rentBack], []).some((l) => l.status === "confirmed"),
+  "the same amount back for rent is no wash of concert tickets");
+const pizzaOut = venmo("Qi Ra", "pizza", -20, "2026-10-12"), tixBack = venmo("Qi Ra", "tix", 20, "2026-10-09");
+const show = card("TICKETMASTER", 40, "2026-10-08", "ENTERTAINMENT_MUSIC_AND_AUDIO");
+const notWash = matchReimbursements([show, tixBack, pizzaOut], []);
+assert.equal(notWash.find((l) => l.repayment_id === tixBack.id)?.expense_id, show.id,
+  "money back for tickets goes to the tickets, not a pizza payment of the same size");
+// A peer counts only when the purchase is that repayment's best match.
+const din = card("NOPA", 100, "2026-11-01", "FOOD_AND_DRINK_RESTAURANT");
+const gas = card("SHELL", 50, "2026-12-18", "TRANSPORTATION_GAS");
+const al = venmo("Su Ta", "", 25, "2026-11-03"), bo = venmo("Uv Wo", "", 25, "2026-12-19");
+const far = matchReimbursements([din, gas, al, bo], []);
+assert.ok(!far.find((l) => l.repayment_id === al.id)?.reasons.includes("same share from others"),
+  "an unrelated $25 weeks later is no peer");
+// A payment sent to someone else shares a meal word with a repayment all the time; that is no tie.
+const dinTo = venmo("Xi Yu", "dinner", -60, "2026-11-10"), dinFrom = venmo("Za Ab", "dinner", 30, "2026-11-12");
+assert.ok(!matchReimbursements([dinTo, dinFrom], []).length, "a shared meal word does not tie 2 people");
+
+// ---- Bulk accepts count once ------------------------------------------------------------------------------
+const bulkRows = Array.from({ length: 3 }, (_, i) => venmo("Bu Lk", "sushi", -10, `2026-11-2${i}`,
+  { category_id: "FOOD_AND_DRINK", category_source: "user", category_confidence: BULK_CONFIDENCE }));
+assert.equal(calibrateCategories(bulkRows).size, 0, "bulk-sorted rows are no calibration evidence");
+assert.equal(calibrateLinks(tenYes.map((l) => ({ ...l, reasons: [...l.reasons!, BULK] }))).size, 0,
+  "bulk-confirmed links are no calibration evidence");
+assert.equal(fileGuess({ category: "FOOD_AND_DRINK", confidence: 0.5, kind: "person", reason: "", evidence: [] },
+  new Map([["person", { yes: 20, no: 0 }]])), false, "a usual-person guess never files");
+// 1 owner decision plus 1 model pass is weight 3: still a suggestion.
+const mixedLearn = learnP2P([sorted("stola", "2026-04-01"),
+  venmo("Eve Ng", "stola", -12, "2026-04-03", { category_id: "FOOD_AND_DRINK", category_source: "llm" })]);
+assert.equal(guessP2P(p2pOf(next)!, mixedLearn)?.confidence, 0.55);
 
 // ---- People and the review model ----------------------------------------------------------------------
 const stats = personStats([venmo("Lu Ma", "", 10, "2026-09-01"), venmo("Lu Ma", "", 10, "2026-09-02"),

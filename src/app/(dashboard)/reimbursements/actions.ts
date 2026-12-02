@@ -15,7 +15,9 @@ import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { withPipelineLock } from "@/lib/pipeline/sync";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { BULK_CONFIDENCE } from "@/lib/reimbursements/match";
 import { p2pOf } from "@/lib/reimbursements/p2p";
+import { familyPattern } from "@/lib/reimbursements/review";
 import type { Json } from "@/types/database";
 
 type Result = { ok: true; note?: string } | { ok: false; error: string };
@@ -138,16 +140,22 @@ export interface PaymentState {
 
 /**
  * Files payments to people under the owner's categories (null category is not allowed; "not spending" is the
- * transfer category). Rows are grouped by category so a bulk accept is a handful of updates.
+ * transfer category). Rows are grouped by category so a bulk accept is a handful of updates. A `bulk` accept is
+ * stored with `BULK_CONFIDENCE`, so the engine learns from it but does not count 1 click as many decisions.
  */
-export async function sortPayments(input: { items: Array<{ id: string; category: string }> }): Promise<Result> {
+export async function sortPayments(
+  input: { items: Array<{ id: string; category: string }>; bulk?: boolean },
+): Promise<Result> {
   if (!input.items.length) return { ok: true };
   const { supabase } = await requireOwner();
   const byCat = new Map<string, string[]>();
   for (const it of input.items) byCat.set(it.category, [...(byCat.get(it.category) ?? []), it.id]);
   for (const [category, ids] of byCat) {
     const { error } = await supabase.from("transactions")
-      .update({ category_id: category, category_source: "user", category_confidence: 1, needs_review: false })
+      .update({
+        category_id: category, category_source: "user", category_confidence: input.bulk ? BULK_CONFIDENCE : 1,
+        needs_review: false,
+      })
       .in("id", ids);
     if (error) return done(error);
   }
@@ -155,8 +163,8 @@ export async function sortPayments(input: { items: Array<{ id: string; category:
 }
 
 /** Files payments as "not spending" (money to family, to own accounts, or passed through). */
-export async function notSpending(input: { ids: string[] }): Promise<Result> {
-  return sortPayments({ items: input.ids.map((id) => ({ id, category: NOT_SPENDING })) });
+export async function notSpending(input: { ids: string[]; bulk?: boolean }): Promise<Result> {
+  return sortPayments({ items: input.ids.map((id) => ({ id, category: NOT_SPENDING })), bulk: input.bulk });
 }
 
 /** Puts payments back the way they were before a decision, for the undo button. */
@@ -208,40 +216,36 @@ export async function decideLinks(input: { items: LinkDecision[] }): Promise<Res
  * matcher rerun. Rows the owner categorized by hand are left alone.
  */
 export async function setFamily(input: { personKey: string; on: boolean }): Promise<Result> {
-  const key = input.personKey.trim();
-  if (!/^[A-Z]{2,}( [A-Z]+)*$/.test(key)) return { ok: false, error: "This person has no usable name" };
+  const key = input.personKey.trim(), pattern = familyPattern(key);
+  if (!pattern) return { ok: false, error: "Needs a first and last name, so the rule matches only this person" };
   const { supabase } = await requireOwner();
-  // The rule's shape matches the hand-made family rules: one lookahead per name word, so word order is free.
-  const pattern = key.split(" ").map((w) => `(?=.*\\b${w}\\b)`).join("") + ".*", re = new RegExp(pattern, "i");
-  if (input.on) {
-    const { error } = await supabase.from("category_rules").insert({
+  const re = new RegExp(pattern, "i");
+  // Only the rule this switch writes: an existing one is not doubled, and a rule written by hand is never removed.
+  const { data: rules, error: rErr } = await supabase.from("category_rules").select("id")
+    .eq("mark_transfer", true).eq("is_regex", true).eq("pattern", pattern);
+  if (rErr) return done(rErr);
+  if (input.on && !rules?.length) {
+    const { error: iErr } = await supabase.from("category_rules").insert({
       priority: FAMILY.priority, match_field: "raw_description", pattern, is_regex: true, category_id: FAMILY.category,
       mark_transfer: true, enabled: true,
     });
-    if (error) return done(error);
-  } else {
-    const { data: rules, error } = await supabase.from("category_rules").select("id, pattern")
-      .eq("mark_transfer", true).eq("is_regex", true);
-    if (error) return done(error);
-    const words = (p: string) => [...p.matchAll(/\\b([A-Z]+)\\b/gi)].map((m) => m[1]!.toUpperCase())
-      .sort().join(" ");
-    const ids = (rules ?? []).filter((r) => words(r.pattern) === key).map((r) => r.id);
-    if (ids.length) {
-      const del = await supabase.from("category_rules").delete().in("id", ids);
-      if (del.error) return done(del.error);
-    }
+    if (iErr) return done(iErr);
+  } else if (!input.on && rules?.length) {
+    const del = await supabase.from("category_rules").delete().in("id", rules.map((r) => r.id));
+    if (del.error) return done(del.error);
   }
 
   let q = supabase.from("transactions")
     .select(`id, raw_description, merchant_raw, plaid_pfc_primary, is_transfer, category_source, note:raw->>note,
-      type:raw->>type, counterparties:raw->counterparties, accounts!inner(institution_name, kind)`)
+      type:raw->>type, original_description:raw->>original_description, counterparties:raw->counterparties,
+      accounts!inner(institution_name, kind)`)
     .is("superseded_by", null).neq("category_source", "user").eq("is_transfer", !input.on);
   for (const w of key.split(" ")) q = q.ilike("raw_description", `%${w}%`);
   const { data: rows, error } = await q;
   if (error) return done(error);
   const ids = (rows ?? []).filter((t) => re.test(t.raw_description) && p2pOf({
     ...t, is_transfer: false, institution: t.accounts.institution_name, account_kind: t.accounts.kind,
-    raw: { note: t.note, type: t.type, counterparties: t.counterparties },
+    raw: { note: t.note, type: t.type, original_description: t.original_description, counterparties: t.counterparties },
   })).map((t) => t.id);
   if (ids.length) {
     const { error: uErr } = await supabase.from("transactions").update(input.on ?
