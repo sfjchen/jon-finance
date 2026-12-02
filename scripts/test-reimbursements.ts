@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { importerById } from "../src/lib/importers";
 import { normalizeMerchant } from "../src/lib/pipeline/normalize";
 import {
-  matchReimbursements, memoCategory, p2pOf, personKey, splitOf, walletLine, type MatchTxn,
+  guessP2P, learnP2P, matchReimbursements, memoCategory, p2pOf, personKey, splitOf, walletLine, type MatchTxn,
 } from "../src/lib/reimbursements/match";
 import { summarize, type LinkRow } from "../src/lib/reimbursements/summary";
 
@@ -127,11 +127,13 @@ check("costco run", "COSTCO WHSE", "confirmed", 42.06);
 check("airbnb pt 1", "AIRBNB", "confirmed", 100); // partial repayments, 2 from 1 person
 check("airbnb rest", "AIRBNB", "confirmed", 100);
 check("“uber”", "UBER", "confirmed", 12); // a rounded third
+// The memo does not name the purchase, but 2+ people paid the same clean share: linked without review.
+check("dinner 🍜", "NOPA RESTAURANT", "confirmed", 50);
 // Right purchase, but the memo does not name it, or there is no memo (Zelle): waits for review.
-check("dinner 🍜", "NOPA RESTAURANT", "suggested", 50);
 check("ZELLE FROM DAVID PARK ON 09/13", "NOPA RESTAURANT", "suggested", 50);
-check("LEE SAM", "PROPERTY MGMT", "suggested", 800); // rent paid by Zelle, roommates repay by Zelle
-check("ZELLE FROM DAVID PARK ON 10/03", "PROPERTY MGMT", "suggested", 800);
+// Rent paid by Zelle, 2 roommates repay the same third by Zelle with no memo: the matching shares are the proof.
+check("LEE SAM", "PROPERTY MGMT", "confirmed", 800);
+check("ZELLE FROM DAVID PARK ON 10/03", "PROPERTY MGMT", "confirmed", 800);
 check("tickets", "TICKETMASTER", "suggested", 30); // paid 1 day before the purchase was authorized
 check("lunch 🍔", "SWEETGREEN", "suggested", 15); // 2 equal lunches: the closer one, never auto-confirmed
 // Not reimbursements.
@@ -152,7 +154,7 @@ assert.ok(second.every((l) => l.status === "suggested"), "confirmed links are ne
 assert.ok(!second.some((l) => l.repayment_id === row("lunch 🍔").id), "a rejected repayment is left for manual linking");
 assert.deepEqual(
   second.map((l) => l.repayment_id).sort(),
-  [row("ZELLE FROM DAVID PARK ON 09/13").id, row("ZELLE FROM DAVID PARK ON 10/03").id, row("tickets").id].sort(),
+  [row("ZELLE FROM DAVID PARK ON 09/13").id, row("tickets").id].sort(),
 );
 
 // A rerun over a short window (a daily sync) leaves older repayments and their suggestions alone.
@@ -166,7 +168,7 @@ assert.equal(of(base, "NOPA").received, 100);
 assert.deepEqual(of(base, "NOPA").splitHint, { n: 4, expected: 150 }, "2 people paid a quarter each, so a third is likely missing");
 assert.equal(of(base, "NOPA").outstanding, 0, "nothing is owed until the owner says so");
 assert.equal(of(base, "AIRBNB").received, 200);
-assert.equal(base.review.length, 3);
+assert.equal(base.review.length, 2);
 assert.deepEqual(base.unmatched.map((u) => u.person).sort(), ["Grace Wu", "Sam Lee"]);
 assert.ok(base.unmatched.find((u) => u.person === "Sam Lee")!.candidates.some((c) => c.expense.id === row("TACOLICIOUS").id));
 
@@ -180,15 +182,15 @@ const s = summarize(txns, links, shared, new Map([[personKey("LEE SAM"), "Sam Le
 assert.equal(of(s, "NOPA").outstanding, 50);
 assert.equal(of(s, "NOPA").status, "open");
 assert.deepEqual(of(s, "AIRBNB").people.map((p) => [p.person, p.received, p.outstanding]), [["Alex Kim", 200, 0], ["Sam Lee", 0, 200]]);
-assert.equal(of(s, "PROPERTY MGMT").outstanding, 800);
+assert.equal(of(s, "PROPERTY MGMT").outstanding, 0, "both roommates' thirds were linked by their matching shares");
 assert.equal(of(s, "SAFEWAY").status, "written_off");
 assert.equal(of(s, "COSTCO").status, "settled");
-assert.equal(s.totals.outstanding, 50 + 200 + 800);
-assert.equal(s.totals.received, 100 + 200 + 42.06 + 12 + 800);
+assert.equal(s.totals.outstanding, 50 + 200);
+assert.equal(s.totals.received, 100 + 200 + 42.06 + 12 + 1600);
 const sam = s.people.find((p) => p.person === "Sam Lee")!;
 assert.equal(sam.received, 842.06, "Venmo 'Sam Lee' and Zelle 'LEE SAM' roll up through the alias");
 assert.equal(sam.outstanding, 200);
-assert.equal(s.people.find((p) => p.person === "Unassigned")!.outstanding, 850);
+assert.equal(s.people.find((p) => p.person === "Unassigned")!.outstanding, 50);
 assert.equal(-of(s, "NOPA").expense.amount - of(s, "NOPA").received, 100, "net cost of the $200 dinner so far");
 
 // A deposit applied in part stays linkable for the rest, and per-person lines never exceed the purchase.
@@ -208,3 +210,49 @@ console.table(s.expenses.map((e) => ({
   net_cost: Math.round((-e.expense.amount - e.received) * 100) / 100, status: e.status,
 })));
 console.log(`reimbursements: ${first.length} links proposed (${first.filter((l) => l.status === "confirmed").length} auto-confirmed), all checks passed`);
+
+// Context and learning: wider memo lexicon, Zelle memos, cash-outs, decisions that steer later guesses.
+assert.equal(memoCategory("Skimon loves skiing group split"), "TRAVEL");
+assert.equal(memoCategory("daniel and sean bday gifts split"), "GENERAL_MERCHANDISE");
+assert.equal(memoCategory("laaaaa meinnnn"), "FOOD_AND_DRINK");
+assert.equal(memoCategory("car sickness meds"), "MEDICAL");
+const wallet = (over: Partial<MatchTxn>): MatchTxn => ({
+  id: "x", institution: "Venmo - Personal", account_kind: "depository", posted_date: "2026-09-01",
+  authorized_date: null, amount: -10, raw_description: 'Sam Lee "zzz"', merchant_raw: "Sam Lee", merchant_norm: "SAM LEE",
+  category_id: null, plaid_pfc_primary: "TRANSFER_OUT", is_transfer: false, raw: null, ...over,
+});
+assert.equal(p2pOf(wallet({ raw_description: "Standard transfer", merchant_raw: null })), null, "a cash-out is not a person");
+assert.equal(
+  p2pOf(wallet({ institution: "Wells Fargo", raw_description: "ZELLE TO LEE SAM ON 05/01 REF # WFCT0ABC1 may rent" }))?.memo,
+  "may rent",
+);
+const past = [1, 2].map((i) => wallet({
+  id: `d${i}`, raw_description: 'Sam Lee "stola"', category_id: "FOOD_AND_DRINK_RESTAURANT", category_source: "user",
+}));
+const learned = learnP2P(past);
+assert.equal(guessP2P(p2pOf(wallet({ raw_description: 'Maya Patel "stola again"', merchant_raw: "Maya Patel" }))!, learned)?.category,
+  "FOOD_AND_DRINK", "a memo word the owner sorted before carries to another person");
+assert.equal(guessP2P(p2pOf(wallet({ raw_description: 'Sam Lee "??"' }))!, learned)?.confidence, 0.5,
+  "the payee's usual category is only a suggestion");
+assert.equal(guessP2P(p2pOf(wallet({ raw_description: 'Maya Patel "??"', merchant_raw: "Maya Patel" }))!, learned), null);
+
+// The same person sending the same amount back within a week is confirmed without a memo match.
+const wash = matchReimbursements([
+  wallet({ id: "out", amount: -180, posted_date: "2026-06-02", raw_description: 'Sam Lee "my man"' }),
+  wallet({ id: "in", amount: 180, posted_date: "2026-06-06", raw_description: 'Sam Lee "you paid already"' }),
+], []);
+assert.deepEqual(wash.map((l) => [l.expense_id, l.repayment_id, l.status]), [["out", "in", "confirmed"]]);
+
+// A payee and merchant the owner rejected before loses the suggestion; one they confirmed gains score.
+const card = (id: string, date: string): MatchTxn => wallet({
+  id, institution: "Chase", account_kind: "credit", amount: -60, posted_date: date, raw_description: "TRADER JOES",
+  merchant_raw: "Trader Joe's", merchant_norm: "TRADER JOES", category_id: "FOOD_AND_DRINK_GROCERIES",
+});
+const pay = (id: string, date: string): MatchTxn => wallet({ id, amount: 30, posted_date: date, raw_description: 'Sam Lee "hi"' });
+const two = [card("e1", "2026-08-01"), pay("r1", "2026-08-02"), card("e2", "2026-09-01"), pay("r2", "2026-09-02")];
+const before = matchReimbursements(two, [], undefined, "2026-08-20").find((l) => l.repayment_id === "r2")!;
+const after = (status: "confirmed" | "rejected") => matchReimbursements(
+  two, [{ expense_id: "e1", repayment_id: "r1", amount: 30, status, source: "user", reasons: [] }], undefined, "2026-08-20",
+).find((l) => l.repayment_id === "r2");
+assert.ok(after("confirmed")!.score > before.score, "a confirmed pair raises the next one");
+assert.ok((after("rejected")?.score ?? 0) < before.score, "a rejected pair lowers the next one");

@@ -33,7 +33,7 @@ export async function loadMatchTxns(db: Db, since: string): Promise<MatchTxn[]> 
   const rows = await pageAll((from, to) => db
     .from("transactions")
     .select(`id, posted_date, authorized_date, amount, raw_description, merchant_raw, merchant_norm, category_id,
-        plaid_pfc_primary, is_transfer, note:raw->>note, type:raw->>type, counterparties:raw->counterparties,
+        category_source, plaid_pfc_primary, is_transfer, note:raw->>note, type:raw->>type, counterparties:raw->counterparties,
         accounts!inner(institution_name, kind)`)
     .gte("posted_date", since)
     .eq("pending", false)

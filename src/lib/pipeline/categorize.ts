@@ -4,7 +4,9 @@ import type { AdminClient } from "@/lib/supabase/admin";
 import { resolvePlaidCategory } from "@/lib/categories";
 import { displayNameFromNorm } from "@/lib/pipeline/normalize";
 import { classifyMerchants, type MerchantToClassify } from "@/lib/llm/gemini";
-import { memoCategory, p2pOf } from "@/lib/reimbursements/match";
+import { guessP2P, learnP2P, p2pOf } from "@/lib/reimbursements/match";
+import { loadMatchTxns } from "@/lib/pipeline/reimbursements";
+import { isoDate } from "@/lib/format";
 import type { Tables } from "@/types/database";
 
 type Txn = Pick<
@@ -54,6 +56,8 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
   ]);
   const merchantByNorm = new Map<string, Merchant>((merchants ?? []).map((m) => [m.normalized_name, m]));
 
+  // Past decisions on payments to people (2 years) steer the suggestions for new ones.
+  const learned = learnP2P(await loadMatchTxns(db, isoDate(new Date(Date.now() - 730 * 86_400_000))).catch(() => []));
   const { data: accts } = await db.from("accounts").select("id, kind, institution_name");
   const accountById = new Map((accts ?? []).map((a) => [a.id, a]));
 
@@ -85,15 +89,18 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       continue;
     }
     // 3. person-to-person: an inflow is not income (a confirmed reimbursement link nets it against the purchase),
-    //    an outflow takes its category from the memo, else waits in the review queue.
+    //    an outflow takes its category from the memo or from what the owner chose before, else waits in review.
     const acct = accountById.get(t.account_id);
     const p = p2pOf({ ...t, institution: acct?.institution_name ?? "", account_kind: acct?.kind ?? "other" });
     if (p) {
-      const cat = Number(t.amount) > 0 ? "TRANSFER_IN_OTHER_TRANSFER_IN" : memoCategory(p.memo);
-      if (!cat && t.needs_review) continue; // already waiting for the owner, nothing to rewrite
+      const g = Number(t.amount) > 0 ?
+          { category: "TRANSFER_IN_OTHER_TRANSFER_IN", confidence: 0.7 } : guessP2P(p, learned);
+      // A weak guess is kept as a suggestion: the category is set, and the row stays in the review queue.
+      const review = !g || g.confidence < 0.6;
+      if (!g && t.needs_review) continue; // already waiting for the owner, nothing to rewrite
       updates.push({
-        id: t.id, category_id: cat, category_source: cat ? "rule" : "none", category_confidence: cat ? 0.7 : null,
-        merchant_id: m?.id ?? null, needs_review: !cat,
+        id: t.id, category_id: g?.category ?? null, category_source: g && !review ? "rule" : "none",
+        category_confidence: g?.confidence ?? null, merchant_id: m?.id ?? null, needs_review: review,
       });
       continue;
     }
