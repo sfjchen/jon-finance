@@ -31,9 +31,11 @@
  *
  * Unpriced securities, per window. A security held in the window with no close in it (a private share) is left out:
  * its positions and its flows, so the portfolio and the benchmark cover the priced securities only, and `excluded`
- * lists it with its share of current value. A security whose first close falls after the window start (a recent
- * IPO) counts from that close: it joins as a contribution of its shares x that close, and its earlier positions
- * and flows are dropped, so no price is invented. A gap after the first close still makes the window unavailable.
+ * lists it with its share of current value and the cause: "no price history" when the source has nothing for it
+ * (`noData`), "no close in the window" when stored closes miss the window, else "not fetched". A security whose
+ * first close falls after the window start (a recent IPO) counts from that close: it joins as a contribution of its
+ * shares x that close, and its earlier positions and flows are dropped, so no price is invented. A gap after the
+ * first close still makes the window unavailable.
  */
 
 export type Res<T> = ({ ok: true } & T) | { ok: false; reason: string };
@@ -51,10 +53,11 @@ export interface HoldQ {
   value?: number;
 }
 
-/** A security left out of a window for having no close in it, with its share of current value. */
+/** A security left out of a window for having no close in it, with its share of current value and the cause. */
 export interface Excluded {
   ticker: string;
   share: number;
+  cause: "no price history" | "no close in the window" | "not fetched";
 }
 
 export interface InvTx {
@@ -357,8 +360,10 @@ function diff(a: Res<{ value: number }>, b: Res<{ value: number }>): Res<{ value
  */
 export function performance(inp: {
   hold: HoldQ[]; txns: InvTx[]; prices: PriceMap; bench: string; flat: Set<string>; today: string;
+  /** Tickers the price source has no data for. */
+  noData?: Set<string>;
 }): Record<WindowKey, Perf> {
-  const { hold, txns, prices, bench, flat, today } = inp;
+  const { hold, txns, prices, bench, flat, today, noData } = inp;
   const first = txns.reduce<string | null>((m, t) => (m === null || t.date < m ? t.date : m), null);
   const held = hold.filter((h) => !flat.has(h.ticker) && Math.abs(h.quantity) > EPS);
   const firstPx = held.flatMap((h) => [...(prices.get(h.ticker)?.keys() ?? [])].sort().slice(0, 1)).sort()[0] ?? "";
@@ -399,12 +404,13 @@ export function performance(inp: {
       else if (f > start) cut.set(t, f);
     }
     for (const [d, m] of qty) for (const t of m.keys()) if (ex.has(t) || d < (cut.get(t) ?? "")) m.delete(t);
-    const excluded = [...ex].sort().map((t) => ({
+    const excluded = [...ex].sort().map((t): Excluded => ({
       ticker: t,
+      cause: noData?.has(t) ? "no price history" : prices.get(t)?.size ? "no close in the window" : "not fetched",
       share: total > EPS ? hold.filter((h) => h.ticker === t).reduce((s, h) => s + (h.value ?? 0), 0) / total : 0,
     }));
     if (ex.size && [...seen].every((t) => ex.has(t) || flat.has(t))) {
-      out[k] = no(`no price history for ${[...ex].sort().join(", ")}`, excluded);
+      out[k] = no(`no prices for ${excluded.map((x) => `${x.ticker} (${x.cause})`).join(", ")}`, excluded);
       continue;
     }
     const kept = txns.filter((t) => !t.ticker || !(ex.has(t.ticker) || t.date <= (cut.get(t.ticker) ?? "")));

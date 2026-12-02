@@ -215,10 +215,11 @@ const gap = performance({
   txns: [tx("2026-01-01", "buy", "ZZZ", 1, 10)],
   prices: new Map([["SPY", series("2025-12-01", "2026-03-01", () => 400)]]),
 });
-assert.deepEqual(gap.all.twr, { ok: false, reason: "no price history for ZZZ" }, "every holding unpriced");
-assert.deepEqual(gap.all.bTwr, { ok: false, reason: "no price history for ZZZ" });
-assert.deepEqual(gap.all.dTwr, { ok: false, reason: "no price history for ZZZ" });
-assert.deepEqual(gap.all.excluded, [{ ticker: "ZZZ", share: 1 }]);
+const gapR = { ok: false, reason: "no prices for ZZZ (not fetched)" };
+assert.deepEqual(gap.all.twr, gapR, "every holding unpriced");
+assert.deepEqual(gap.all.bTwr, gapR);
+assert.deepEqual(gap.all.dTwr, gapR);
+assert.deepEqual(gap.all.excluded, [{ ticker: "ZZZ", cause: "not fetched", share: 1 }]);
 
 // An unpriced holding (a private share) among priced ones: its positions and flows are left out, so every number
 // equals the priced-only portfolio's, and it is listed with its share of current value.
@@ -229,15 +230,33 @@ const aHold = { ticker: "AAA", quantity: 100, value: 11000 };
 const base = { bench: "SPY", flat: NO_FLAT, today: "2026-03-01" };
 const pOnly = performance({ ...base, hold: [aHold], txns: aTx, prices: pAB }).all;
 const withAnt = performance({
-  ...base, prices: pAB, hold: [aHold, { ticker: "ANT", quantity: 50, value: 10000 }],
+  ...base, prices: pAB, noData: new Set(["ANT"]), hold: [aHold, { ticker: "ANT", quantity: 50, value: 10000 }],
   txns: [...aTx, tx("2026-01-15", "buy", "ANT", 50, 150), tx("2026-02-20", "cash", "ANT", null, null, "dividend", 30)],
 }).all;
 assert.ok(pOnly.twr.ok && pOnly.xirr.ok && pOnly.bTwr.ok && pOnly.bXirr.ok);
 for (const f of ["twr", "xirr", "bTwr", "bXirr", "dTwr", "dXirr"] as const) {
   assert.deepEqual(withAnt[f], pOnly[f], `${f} equals the priced-only portfolio`);
 }
-assert.deepEqual(withAnt.excluded, [{ ticker: "ANT", share: 10000 / 21000 }]);
+assert.deepEqual(withAnt.excluded, [{ ticker: "ANT", cause: "no price history", share: 10000 / 21000 }]);
 assert.deepEqual(pOnly.excluded, []);
+
+// Bought and fully sold inside the window: 10 CCC bought 01-05 at 50, closes 60 from 02-10, sold 02-15 at 60.
+// It is priced, not excluded, and its gain shows: TWR 1600 / 1500 - 1, XIRR of -1000 on 01-01, -500 on 01-05,
+// +600 on 02-15 and the ending 1000 on 03-01.
+const sp2: PriceMap = new Map([["AAA", series("2025-12-01", "2026-03-01", () => 100)],
+  ["CCC", series("2025-12-01", "2026-03-01", (d) => (d >= "2026-02-10" ? 60 : 50))],
+  ["SPY", series("2025-12-01", "2026-03-01", () => 400)]]);
+const soldIn = performance({
+  ...base, prices: sp2, hold: [{ ticker: "AAA", quantity: 10, value: 1000 }],
+  txns: [tx("2026-01-01", "buy", "AAA", 10, 100), tx("2026-01-05", "buy", "CCC", 10, 50),
+    tx("2026-02-15", "sell", "CCC", -10, 60)],
+}).all;
+assert.deepEqual(soldIn.excluded, []);
+near(soldIn.twr.ok ? soldIn.twr.cumulative : 0, 1600 / 1500 - 1, "sold position TWR");
+const soldX = xirr([{ date: "2026-01-01", amount: -1000 }, { date: "2026-01-05", amount: -500 },
+  { date: "2026-02-15", amount: 600 }, { date: "2026-03-01", amount: 1000 }]);
+near(soldIn.xirr.ok ? soldIn.xirr.rate : 0, soldX.ok ? soldX.rate : 1, "sold position XIRR");
+assert.ok(soldX.ok && soldX.rate > 0);
 
 // The benchmark needs only its own closes and the flows: a 12-day gap in AAA makes the portfolio unavailable,
 // while SPY still gets +5%.

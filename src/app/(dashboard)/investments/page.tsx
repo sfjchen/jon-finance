@@ -24,6 +24,8 @@ export const metadata = { title: "Investments" };
 
 const RECENT = 15;
 const BENCHMARK = "SPY";
+/** Days of closes loaded, enough for every window. */
+const HISTORY = 760;
 
 /** Loads investment accounts, their latest holdings, securities and recent transactions, then renders the tabs. */
 export default async function InvestmentsPage() {
@@ -70,18 +72,28 @@ export default async function InvestmentsPage() {
   const flat = new Set([...secs.values()].filter((x) => x.is_cash_equivalent || x.asset_class === "cash")
     .map((x) => x.ticker || x.name || ""));
   const today = isoDate();
-  const tickers = [...new Set([BENCHMARK, ...held.flat().map((h) => secs.get(h.security_id)?.ticker ?? "")])]
-    .filter((t) => t && !flat.has(t));
-  // Refreshes closes at most once a day (and when a new ticker appears), and tickers the source has no data for at
-  // most once a week (`missing`, ticker -> day checked). Never breaks the page.
+  const allTx = await pageAll((from, to) => supabase.from("investment_transactions")
+    .select("account_id, date, type, subtype, security_id, quantity, price, amount")
+    .in("account_id", accts.map((a) => a.id)).order("date").order("id").range(from, to));
+  // Prices every security held now or traded within the longest window (so sold positions count), except cash,
+  // derivatives (options) and crypto.
+  const tickers = [...new Set([BENCHMARK, ...[...held.flat().map((h) => h.security_id),
+    ...allTx.filter((x) => x.date >= addDays(today, -HISTORY)).map((x) => x.security_id)]
+    .map((id) => secs.get(id ?? ""))
+    .filter((x) => x && !["cash", "derivative", "cryptocurrency"].includes(x.type ?? ""))
+    .map((x) => x?.ticker ?? "")])].filter((t) => t && !flat.has(t));
+  // Refreshes closes at most once a day and whenever the ticker set gains a ticker, and tickers the source has no
+  // data for at most once a week (`missing`, ticker -> day checked). Never breaks the page.
+  let missing: Record<string, string> = {};
   try {
     const admin = createAdminClient();
     const { data: g } = await admin.from("analytics_cache").select("payload").eq("key", "prices_refreshed")
       .maybeSingle();
     const prev = g?.payload as
         { day?: string; tickers?: string[]; missing?: Record<string, string> } | null | undefined;
+    missing = prev?.missing ?? {};
     if (prev?.day !== today || tickers.some((t) => !prev?.tickers?.includes(t))) {
-      const { missing } = await refreshPrices(admin, tickers, prev?.missing);
+      ({ missing } = await refreshPrices(admin, tickers, missing));
       await admin.from("analytics_cache").upsert({
         key: "prices_refreshed", payload: { day: today, tickers, missing } as unknown as NonNullable<Json>,
       });
@@ -94,7 +106,7 @@ export default async function InvestmentsPage() {
   const prices: PriceMap = new Map();
   try {
     const rows = await pageAll((from, to) => supabase.from("security_prices").select("security_id, date, close")
-      .in("security_id", [...tickerOf.keys()]).gte("date", addDays(today, -760))
+      .in("security_id", [...tickerOf.keys()]).gte("date", addDays(today, -HISTORY))
       .order("security_id").order("date").range(from, to));
     for (const r of rows) {
       const t = tickerOf.get(r.security_id)!;
@@ -113,10 +125,7 @@ export default async function InvestmentsPage() {
       const { data: tx } = ids.length === 0 ? { data: [] } : await supabase.from("investment_transactions")
         .select("id, date, type, name, quantity, price, amount, security_id")
         .in("account_id", ids).order("date", { ascending: false }).order("id").limit(RECENT);
-      const all = ids.length === 0 ? [] : await pageAll((from, to) => supabase.from("investment_transactions")
-        .select("date, type, subtype, security_id, quantity, price, amount").in("account_id", ids)
-        .order("date").order("id").range(from, to));
-      const txns = all.map((x): InvTx => ({
+      const txns = allTx.filter((x) => ids.includes(x.account_id)).map((x): InvTx => ({
         date: x.date, type: x.type, subtype: x.subtype, ticker: key(x.security_id),
         quantity: x.quantity === null ? null : Number(x.quantity), price: x.price === null ? null : Number(x.price),
         amount: Number(x.amount),
@@ -124,7 +133,7 @@ export default async function InvestmentsPage() {
       const perf = performance({
         hold: positions.filter((p) => p.quantity !== 0)
           .map((p) => ({ ticker: p.ticker || p.name, quantity: p.quantity, value: p.value })),
-        txns, prices, bench: BENCHMARK, flat, today,
+        txns, prices, bench: BENCHMARK, flat, today, noData: new Set(Object.keys(missing)),
       });
       const panel: PanelData = {
         perf, bench: BENCHMARK,

@@ -2,7 +2,8 @@
  * Performance section of the Investments page: time-weighted return (TWR), money-weighted return (XIRR), the same
  * two for a benchmark that received the same dated contributions, and the difference, for YTD, 1Y and all
  * available history. A number that cannot be computed shows "Unavailable" with the reason. Securities without a
- * public price are named with their share of value, and a caution chip marks numbers that cover under half of it.
+ * close in the window are named with their share of value and the cause, and a caution chip marks numbers that
+ * cover under half of it.
  */
 import { KpiTile } from "@/components/kpi-tile";
 import { Section } from "@/components/section";
@@ -57,8 +58,8 @@ export function PerformanceSection({ perf, bench }: { perf: Record<WindowKey, Pe
               {p.excluded.length ? (
                 <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span>
-                    Excludes {p.excluded.map((x) => `${x.ticker} (${Math.round(x.share * 100)}% of value)`).join(", ")}:
-                    no public price
+                    Excludes {p.excluded
+                      .map((x) => `${x.ticker} (${Math.round(x.share * 100)}% of value, ${x.cause})`).join(", ")}
                   </span>
                   {exShare > 0.5 && (p.twr.ok || p.xirr.ok) ? (
                     <span className="rounded-full border border-warn/40 px-2 py-0.5 text-warn">
