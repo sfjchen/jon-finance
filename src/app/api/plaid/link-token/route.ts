@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthorizedRequest } from "@/lib/auth";
 import { plaidClient, PLAID_PRODUCTS, PLAID_OPTIONAL_PRODUCTS, PLAID_COUNTRY_CODES, plaidEnv } from "@/lib/plaid";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { openToken } from "@/lib/crypto";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,7 @@ export async function POST(req: Request) {
       const db = createAdminClient();
       const { data: item } = await db.from("plaid_items").select("access_token").eq("item_id", body.item_id).single();
       if (!item) return NextResponse.json({ error: "item not found" }, { status: 404 });
-      const { data } = await plaidClient().linkTokenCreate({ ...base, access_token: item.access_token });
+      const { data } = await plaidClient().linkTokenCreate({ ...base, access_token: openToken(item.access_token) });
       return NextResponse.json({ link_token: data.link_token });
     }
     const { data } = await plaidClient().linkTokenCreate({

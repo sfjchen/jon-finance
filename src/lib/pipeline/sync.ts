@@ -11,6 +11,7 @@ import { walletLine } from "@/lib/reimbursements/match";
 import { reconcileOverlap } from "@/lib/importers/run";
 import { guessCardId } from "@/lib/analytics/rewards";
 import { isoDate } from "@/lib/format";
+import { openToken } from "@/lib/crypto";
 import type { Tables, TablesInsert, Enums, Json } from "@/types/database";
 
 type Item = Tables<"plaid_items">;
@@ -310,10 +311,13 @@ async function syncLiabilities(db: AdminClient, item: Item, accountMap: Map<stri
 }
 
 /** Sync one Item end to end: accounts, transactions, investments, liabilities, transfers, categorization. */
-export async function syncItem(db: AdminClient, item: Item, trigger: "manual" | "cron" | "link" = "manual"): Promise<SyncResult> {
+export async function syncItem(db: AdminClient, stored: Item, trigger: "manual" | "cron" | "link" = "manual"): Promise<SyncResult> {
+  const item = { ...stored };
   const { data: run } = await db.from("sync_runs").insert({ plaid_item_id: item.id, trigger }).select("id").single();
   const result: SyncResult = { item_id: item.item_id, institution: item.institution_name, added: 0, modified: 0, removed: 0, holdings: 0, categorized: 0, transfers: 0, reimbursements: 0 };
   try {
+    // The stored token is sealed; it is opened here, inside the try, so a key problem is recorded on the run.
+    item.access_token = openToken(stored.access_token);
     const { data: acct } = await plaidClient().accountsGet({ access_token: item.access_token });
     const accountMap = await upsertAccounts(db, item, acct.accounts);
 

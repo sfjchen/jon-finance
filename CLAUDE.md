@@ -42,7 +42,7 @@ npm run test:sql            # all migrations + view checks on a throwaway local 
 - Pipeline code is idempotent: upserts on `(account_id, source_id)`; cursors persisted per page.
 
 ## Environment
-`.env.local` (local) and Vercel project env (prod): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`, `ALLOWED_EMAIL`, `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (sandbox|production), `GEMINI_API_KEY`, `GEMINI_MODEL` (optional), `CRON_SECRET`.
+`.env.local` (local) and Vercel project env (prod): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`, `ALLOWED_EMAIL`, `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (sandbox|production), `GEMINI_API_KEY`, `GEMINI_MODEL` (optional), `CRON_SECRET`, `TOKEN_ENC_KEY` (seals Plaid tokens, `src/lib/crypto.ts`; never rotate without re-sealing with `npm run seal:tokens`).
 
 ## Infra
 - Supabase project `jon-finance` ref `wnwwqpfooftxzxmsjkhn` (us-west-1). Linked via CLI.

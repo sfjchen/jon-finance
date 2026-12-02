@@ -17,6 +17,7 @@
     "test:reimbursements": "tsx scripts/test-reimbursements.ts",
     "test:sql": "bash scripts/test-migrations.sh",
     "test": "for f in scripts/test-*.ts; do tsx \"$f\" > /dev/null || exit 1; echo \"ok $f\"; done",
+    "seal:tokens": "tsx scripts/seal-tokens.ts",
     "purge:sandbox": "tsx scripts/purge-sandbox.ts"
   },
   "dependencies": {

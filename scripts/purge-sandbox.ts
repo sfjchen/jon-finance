@@ -8,6 +8,7 @@
  */
 import { config } from "dotenv";
 import { createClient } from "@supabase/supabase-js";
+import { openToken } from "../src/lib/crypto";
 
 config({ path: ".env.local", quiet: true });
 
@@ -19,7 +20,7 @@ async function main() {
 
   const { data: items, error } = await db.from("plaid_items").select("id, institution_name, access_token");
   if (error) throw error;
-  const sandbox = (items ?? []).filter((i) => String(i.access_token).startsWith("access-sandbox-"));
+  const sandbox = (items ?? []).filter((i) => openToken(String(i.access_token)).startsWith("access-sandbox-"));
   const real = (items ?? []).length - sandbox.length;
   const ids = sandbox.map((i) => i.id);
   const accts = ids.length ? await db.from("accounts").select("id").in("plaid_item_id", ids) : null;

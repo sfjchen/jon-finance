@@ -3,6 +3,7 @@ import { isAuthorizedRequest } from "@/lib/auth";
 import { plaidClient, PLAID_COUNTRY_CODES } from "@/lib/plaid";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { syncItem } from "@/lib/pipeline/sync";
+import { sealToken } from "@/lib/crypto";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -57,7 +58,7 @@ export async function POST(req: Request) {
       .upsert(
         {
           item_id: ex.item_id,
-          access_token: ex.access_token,
+          access_token: sealToken(ex.access_token),
           institution_id: instId,
           institution_name: institutionName,
           institution_logo: logo,
