@@ -273,9 +273,10 @@ export function ReviewWorkspace({ review, family, always }: {
     const prior = always[personKey] ?? null;
     act(items.map((p) => `p:${p.id}`), category ? `Always ${categoryById(category)?.name ?? category}` : "Stopped",
       () => labelPerson({ personKey, category, ids: items.map((p) => p.id), always: !!category }),
+      // The rule goes back first: restored rows are refiled right away, and the new rule would catch them.
       async () => {
-        const r = await restorePayments({ items: items.map(priorOf) });
-        return r.ok ? labelPerson({ personKey, category: prior, ids: [], always: !!prior }) : r;
+        const r = await labelPerson({ personKey, category: prior, ids: [], always: !!prior });
+        return r.ok ? restorePayments({ items: items.map(priorOf) }) : r;
       });
   };
 

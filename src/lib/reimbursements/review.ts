@@ -161,7 +161,9 @@ export function buildReview(
   const payments: PaymentItem[] = [];
   for (const t of txns) {
     const p = t.amount < 0 ? p2pOf(t) : null;
-    if (!p || t.category_source === "user" || (offset.get(t.id) ?? 0) >= -t.amount - 0.01) continue;
+    // The owner's rows are done, except a cleared transfer, which keeps its old category and waits for review.
+    const decided = t.category_source === "user" && t.needs_review !== true;
+    if (!p || decided || (offset.get(t.id) ?? 0) >= -t.amount - 0.01) continue;
     const g = guessP2P(p, learned, t, ctx);
     const stats = ctx.people.get(p.personKey);
     const chips = g ? [g.reason] : [];

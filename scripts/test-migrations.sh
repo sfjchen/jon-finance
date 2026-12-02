@@ -161,6 +161,8 @@ begin
     and match_field = 'raw_description' order by priority limit 1) = 'INCOME_OTHER_INCOME', 'SU DIRECT rule';
   assert (select category_id from category_rules where 'ASSOCIATED STUDE 03/03/2025 9 RMR*IV*R-1' ~* pattern
     and match_field = 'raw_description' order by priority limit 1) = 'TRANSFER_IN_OTHER_TRANSFER_IN', 'ASSU rule';
+  assert not exists (select 1 from category_rules
+    where pattern in ('^STANFORD UNIV\w* SU DIRECT', '^ASSOCIATED STUDE') and amount_min is distinct from 0), 'student deposit rules match inflows only';
 end $$;
 SQL
 echo "migrations apply cleanly and the reimbursement views and stock notes checks pass"

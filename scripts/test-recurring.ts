@@ -14,6 +14,7 @@ import type { LedgerRow } from "../src/lib/analytics/ledger";
 const TODAY = "2026-11-30";
 const CAT = {
   ent: ["ENTERTAINMENT_TV_AND_MOVIES", "ENTERTAINMENT", "Entertainment"],
+  fun: ["ENTERTAINMENT_OTHER_ENTERTAINMENT", "ENTERTAINMENT", "Entertainment"],
   svc: ["GENERAL_SERVICES_OTHER_GENERAL_SERVICES", "GENERAL_SERVICES", "General services"],
   food: ["FOOD_AND_DRINK_GROCERIES", "FOOD_AND_DRINK", "Food and drink"],
   cafe: ["FOOD_AND_DRINK_RESTAURANT", "FOOD_AND_DRINK", "Food and drink"],
@@ -138,6 +139,8 @@ const BASKETS = [["2025-06-08", 33.96], ["2025-09-14", 12.5], ["2026-06-07", 33.
 for (const [d, a] of BASKETS) {
   more.push(row(d, "Big Market", a, "mkt"));
 }
+const VISITS = [["2025-01-10", 15], ["2025-04-02", 22.5], ["2025-08-19", 18], ["2026-01-08", 15], ["2026-05-30", 31]];
+for (const [d, a] of VISITS) more.push(row(d as string, "Cinema", a as number, "fun"));
 const venmo = (r: LedgerRow): LedgerRow => ({ ...r, institution_name: "Venmo", account_kind: "depository" });
 for (const d of months("2026-07-01", 5)) more.push(venmo(row(d, "Landlord Person", 1500, "rent")));
 for (const [d, a] of [["2026-08-02", 25], ["2026-09-01", 30], ["2026-10-02", 25], ["2026-11-01", 22]] as const) {
@@ -181,6 +184,7 @@ assert.ok(!scoot.stopped);
 
 assert.equal(get("Bean Bar"), undefined, "a usual coffee order among other visits is not a subscription");
 assert.equal(get("Big Market"), undefined, "2 equal shopping baskets a year apart are not a yearly plan");
+assert.equal(get("Cinema"), undefined, "2 equal tickets a year apart among other visits are not a yearly plan");
 
 const rent = get("Landlord Person");
 assert.ok(rent, "rent to a person at the same amount every month is a series");

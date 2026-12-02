@@ -50,8 +50,12 @@ const CADENCES: ReadonlyArray<{ name: Cadence; days: number; lo: number; hi: num
 /** Category prefixes whose purchases repeat naturally with varying amounts. */
 const VARIABLE = ["FOOD_AND_DRINK", "TRANSPORTATION_GAS", "TRANSPORTATION_TAXIS_AND_RIDE_SHARES"];
 
-/** Shopping, where 2 baskets a year apart can total the same by chance: a plan there needs 3 charges. */
-const SHOPPING = "GENERAL_MERCHANDISE";
+/**
+ * Bills and subscriptions, where a plan among other charges may show only twice (a semiannual premium, a
+ * plan after a trial). Elsewhere 2 equal charges a year apart (2 movie tickets) are chance: a plan needs 3.
+ */
+const PLANS = ["GENERAL_SERVICES", "RENT_AND_UTILITIES", "LOAN_PAYMENTS", "ENTERTAINMENT_TV_AND_MOVIES",
+  "ENTERTAINMENT_MUSIC_AND_AUDIO"];
 
 /** Primary categories that are fixed bills rather than subscriptions to second-guess. */
 const BILLS = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "MEDICAL", "GOVERNMENT_AND_NON_PROFIT", "BANK_FEES"];
@@ -137,7 +141,7 @@ function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, 
  * Detects recurring series among expense outflows: 3+ charges (2 for yearly) whose gaps fit one cadence and
  * whose amounts sit within 15% of the median, or step once by up to 2x. Groceries, restaurants, gas, rideshare
  * and person-to-person payments count only when every charge is equal to the cent. When a merchant's charges
- * as a whole fail, each amount charged 2+ times to the cent (3+ for shopping) is tried alone and the plan charged
+ * as a whole fail, each amount charged 3+ times to the cent (2+ for bills and subscriptions) is tried alone and the plan charged
  * most recently wins, which finds a plan among usage overages, trials and one-offs; food, gas and rideshare skip
  * this so a usual coffee order is not a subscription. Gaps over 2.5 cadences are pauses and do not break a
  * series. Same-day charges per merchant are summed. Returns series sorted by monthly cost, biggest first.
@@ -157,7 +161,7 @@ export function detectRecurring(rows: LedgerRow[], today: string): Series[] {
     const counts = new Map<number, number>();
     for (const c of ch) counts.set(Math.round(c.a * 100), (counts.get(Math.round(c.a * 100)) ?? 0) + 1);
     const s = classify(m, ch, today) ?? (VARIABLE.some((p) => cat.startsWith(p)) ? [] : [...counts]
-      .filter(([, k]) => k >= (cat.startsWith(SHOPPING) ? 3 : 2) && k < ch.length)
+      .filter(([, k]) => k >= (PLANS.some((p) => cat.startsWith(p)) ? 2 : 3) && k < ch.length)
       .map(([c]) => classify(m, ch.filter((x) => Math.round(x.a * 100) === c), today))
       .filter((x): x is Series => x !== null)
       .sort((a, b) => b.lastDate.localeCompare(a.lastDate) || b.count - a.count))[0];

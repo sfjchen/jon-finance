@@ -75,7 +75,9 @@ export function learnP2P(txns: MatchTxn[], skip?: string): Learned {
   const out: Learned = { person: new Map(), token: new Map(), examples: new Map(), direct: new Set() };
   for (const t of txns) {
     const bulk = t.category_confidence === BULK_CONFIDENCE;
-    const w = t.category_source === "user" ? (bulk ? 1 : 2) : t.category_source === "llm" ? 1 : 0;
+    // A row still waiting for review (a cleared transfer keeps the engine's category) is no owner decision yet.
+    const w = t.needs_review === true ? 0 : t.category_source === "user" ? (bulk ? 1 : 2) :
+      t.category_source === "llm" ? 1 : 0;
     const cat = primaryOf(t.category_id);
     if (!w || t.id === skip || t.amount >= 0 || !cat || cat.kind !== "expense") continue;
     const p = p2pOf(t);
@@ -174,7 +176,8 @@ export const BULK_CONFIDENCE = 0.99;
 export function calibrateCategories(txns: MatchTxn[], ctx: Context = buildContext(txns)): Map<string, Tally> {
   const out = new Map<string, Tally>();
   for (const t of txns) {
-    const p = t.amount < 0 && t.category_source === "user" && t.category_confidence !== BULK_CONFIDENCE ?
+    const p = t.amount < 0 && t.category_source === "user" && t.category_confidence !== BULK_CONFIDENCE &&
+      t.needs_review !== true ?
       p2pOf(t) : null;
     const g = p && guessP2P(p, learnP2P(txns, t.id), t, ctx);
     if (!g) continue;

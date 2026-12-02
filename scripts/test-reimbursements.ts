@@ -242,6 +242,8 @@ assert.equal(guessP2P(p2pOf(wallet({ raw_description: 'Maya Patel "stola again"'
 assert.equal(guessP2P(p2pOf(wallet({ raw_description: 'Sam Lee "??"' }))!, learned)?.confidence, 0.5,
   "the payee's usual category is only a suggestion");
 assert.equal(guessP2P(p2pOf(wallet({ raw_description: 'Maya Patel "??"', merchant_raw: "Maya Patel" }))!, learned), null);
+const waiting = learnP2P(past.map((t) => ({ ...t, needs_review: true })));
+assert.equal(waiting.token.size + waiting.person.size, 0, "a row still waiting for review teaches nothing");
 
 // The same person sending the same amount back within a week is confirmed without a memo match.
 const wash = matchReimbursements([
