@@ -51,4 +51,4 @@ npm run backup              # gzip JSON of every table to ~/dev/backups/personal
 - Supabase project `personal-finance` ref `wnwwqpfooftxzxmsjkhn` (us-west-1). Linked via CLI.
 - Vercel project `personal-finance` → finance.sfjc.dev. Cron: `GET /api/sync` daily 12:00 UTC.
 - GitHub `sfjchen/personal-finance` (public, no data or secrets in it), deploys from `main`.
-- Local checkout lives at `~/Desktop/Jon-fun/personal-finance`, nested inside jon-fun like `Veridian/` and gitignored there. It is its own repo, Supabase project, and Vercel project. `next.config.ts` pins `turbopack.root` for that reason.
+- Local checkout lives at `~/Desktop/personal-finance` (its own repo, Supabase project, and Vercel project). `next.config.ts` pins `turbopack.root` so Next never adopts a parent lockfile.

@@ -56,7 +56,7 @@ Add it once as a Workspace MCP definition: **Settings > Workspaces > _workspace_
 | Setup | Existing executable |
 | Transport | stdio |
 | Command | `/Users/jchen04mac/.nvm/versions/node/v22.18.0/bin/node` |
-| Arguments (1 per row) | `/Users/jchen04mac/Desktop/Jon-fun/personal-finance/node_modules/tsx/dist/cli.mjs`, `--tsconfig`, `/Users/jchen04mac/Desktop/Jon-fun/personal-finance/tsconfig.json`, `/Users/jchen04mac/Desktop/Jon-fun/personal-finance/mcp/server.ts` |
+| Arguments (1 per row) | `/Users/jchen04mac/Desktop/personal-finance/node_modules/tsx/dist/cli.mjs`, `--tsconfig`, `/Users/jchen04mac/Desktop/personal-finance/tsconfig.json`, `/Users/jchen04mac/Desktop/personal-finance/mcp/server.ts` |
 | Secret bindings | none (the server reads `.env.local` itself) |
 
 Absolute paths, because kandev runs agents in their own worktrees, without `node_modules`, and the launchd service has no nvm `PATH`. Then **Use in** a repository or agent profile and **Save changes**. If node is upgraded, update the Command path (`which node`).
@@ -69,9 +69,9 @@ Same definition through the API (`execution_mode: existing_executable`):
   "configuration": {
     "command": "/Users/jchen04mac/.nvm/versions/node/v22.18.0/bin/node",
     "args": [
-      "/Users/jchen04mac/Desktop/Jon-fun/personal-finance/node_modules/tsx/dist/cli.mjs",
-      "--tsconfig", "/Users/jchen04mac/Desktop/Jon-fun/personal-finance/tsconfig.json",
-      "/Users/jchen04mac/Desktop/Jon-fun/personal-finance/mcp/server.ts"
+      "/Users/jchen04mac/Desktop/personal-finance/node_modules/tsx/dist/cli.mjs",
+      "--tsconfig", "/Users/jchen04mac/Desktop/personal-finance/tsconfig.json",
+      "/Users/jchen04mac/Desktop/personal-finance/mcp/server.ts"
     ]
   }
 }
