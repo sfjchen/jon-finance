@@ -106,6 +106,29 @@ begin
   assert has_column_privilege('service_role', 'plaid_items', 'access_token', 'select'), 'pipeline loses the token';
 end $$;
 
+-- Confirmed links add up exactly to the cent: e2 ($60) already has $30 linked, b3 ($50) has nothing confirmed.
+do $$
+declare failed boolean := false;
+begin
+  begin
+    insert into reimbursement_links (expense_id, repayment_id, amount, status) values
+      ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000b3', 30.01, 'confirmed');
+  exception when raise_exception then failed := true;
+  end;
+  assert failed, 'links 1 cent over the expense should fail';
+  insert into reimbursement_links (expense_id, repayment_id, amount, status) values
+    ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000b3', 30.00, 'confirmed');
+  failed := false;
+  begin
+    update reimbursement_links set amount = 20.01, status = 'confirmed'
+      where expense_id = '00000000-0000-0000-0000-0000000000e1' and repayment_id = '00000000-0000-0000-0000-0000000000b3';
+  exception when raise_exception then failed := true;
+  end;
+  assert failed, 'links 1 cent over the repayment should fail';
+  update reimbursement_links set amount = 20.00, status = 'confirmed'
+    where expense_id = '00000000-0000-0000-0000-0000000000e1' and repayment_id = '00000000-0000-0000-0000-0000000000b3';
+end $$;
+
 -- Stock notes: a portfolio-wide note has no ticker and no stance, titles are unique per ticker (null included),
 -- and a ticker note needs a stance.
 do $$
