@@ -246,16 +246,21 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
       stance: z.enum(["long", "short", "watch", "hold"]).nullable().describe("Required with a ticker, null without"),
       title: z.string().trim().min(1).max(120),
       body: z.string().max(8000).default(""),
+      force: z.boolean().default(false).describe("Replace a note I wrote in the app; only when I said so in this chat"),
       reason: REASON,
       dry_run: z.boolean().default(false),
     },
     annotations: WRITE,
-  }, ({ ticker, stance, title, body, reason, dry_run }) => guarded(async () => {
+  }, ({ ticker, stance, title, body, force, reason, dry_run }) => guarded(async () => {
     if ((ticker === null) !== (stance === null)) {
       throw new Error("A ticker note needs a stance; a portfolio note has none");
     }
     const old = (await store.notes()).find((n) => n.ticker === ticker && n.title === title);
     const before = old ? { stance: old.stance, body: old.body } : {};
+    if (old && old.source !== "chat" && !force) {
+      return result(dry_run, [{ id: ticker ?? "portfolio", status: "skipped", why: "I wrote this note; pass force",
+        before }]);
+    }
     const note = { ticker, stance, title, body, source: "chat", as_of: ctx.today() };
     // The audit log records the ticker and whether text changed, never the note itself.
     const out = await apply("save_note", ticker ?? "portfolio", before, { stance, body }, reason, dry_run,

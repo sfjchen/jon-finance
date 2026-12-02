@@ -27,11 +27,14 @@ export interface Filing {
   url: string;
 }
 
-/** Returns the CIK of the search hit whose entity name ends with exactly "(TICKER)", else null. */
+/**
+ * Returns the CIK of the search hit whose ticker list in parentheses holds exactly TICKER, as in "(TOST)" or
+ * "(GOOG, GOOGN, GOOGL)", else null.
+ */
 export function parseCik(body: string, ticker: string): string | null {
   try {
     const j = JSON.parse(body) as { hits?: { hits?: Array<{ _id?: string; _source?: { entity?: string } }> } };
-    const re = new RegExp(`\\(${ticker.replace(/[.-]/g, "[.-]")}\\)(\\s|$)`);
+    const re = new RegExp(`\\((?:[^()]*,\\s*)?${ticker.replace(/[.-]/g, "[.-]")}(?:\\s*,[^()]*)?\\)`);
     return j.hits?.hits?.find((h) => re.test(h._source?.entity ?? ""))?._id ?? null;
   } catch {
     return null;

@@ -190,8 +190,11 @@ export async function ensurePrices(db: AdminClient, tickers: string[]): Promise<
     const seen = prev?.day === today ? prev.tickers ?? [] : [];
     const fresh = tickers.filter((t) => !seen.includes(t));
     if (fresh.length === 0) return missing;
-    ({ missing } = await refreshPrices(db, prev?.day === today ? fresh : tickers, missing));
-    const payload: Guard = { day: today, tickers: [...new Set([...seen, ...tickers])], missing };
+    const res = await refreshPrices(db, prev?.day === today ? fresh : tickers, missing);
+    missing = res.missing;
+    // A ticker whose fetch failed (rate limit, timeout) stays uncovered, so the next load retries it today.
+    const done = [...new Set([...seen, ...tickers])].filter((t) => !res.failed.includes(t.trim().toUpperCase()));
+    const payload: Guard = { day: today, tickers: done, missing };
     await db.from("analytics_cache").upsert({ key: "prices_refreshed", payload: payload as never });
   } catch {
     // Prices stay as stored; callers show why a number is unavailable.

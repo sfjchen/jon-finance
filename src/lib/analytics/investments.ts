@@ -75,9 +75,11 @@ export function buildPositions(rows: HoldIn[], secs: Map<string, SecIn>): Positi
     const s = secs.get(r.security_id);
     const price = r.institution_price ?? s?.close_price ?? null;
     const value = r.institution_value ?? (price === null ? 0 : r.quantity * price);
-    const cur = by.get(r.security_id);
+    // One position per ticker: Plaid and the CSV importer can each create a securities row for the same symbol.
+    const key = s?.ticker ? `t:${s.ticker}` : r.security_id;
+    const cur = by.get(key);
     if (!cur) {
-      by.set(r.security_id, {
+      by.set(key, {
         security_id: r.security_id, ticker: s?.ticker ?? "", name: s?.name ?? "Unknown security",
         assetClass: s?.asset_class ?? s?.type ?? "other", cash: !!s?.is_cash_equivalent || s?.asset_class === "cash",
         quantity: r.quantity, price, value, cost: r.cost_basis, gain: null, share: 0,

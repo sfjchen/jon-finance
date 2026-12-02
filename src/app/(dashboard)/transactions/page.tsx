@@ -1,7 +1,8 @@
 /**
  * Transactions page: loads the latest 1,000 matching rows. Search params `month` (YYYY-MM), `category`
  * (a primary id matches its detailed children, "none" matches uncategorized), `merchant` (exact merchant_norm)
- * and `q` (merchant or description contains it, also prefills the search box) filter in the query itself and
+ * `kind` (income or expense, the rows Cash flow's Income and Spending tiles sum) and `q` (merchant or description
+ * contains it, also prefills the search box) filter in the query itself and
  * show as removable chips. `review=1` limits the list to the review queue. A filtered list shows its total net of
  * friends' repayments from `v_ledger`, the number Cash flow and Home sum, so a drill-down ties out to the page
  * that linked to it.
@@ -26,6 +27,7 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
   };
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(one("month") ?? "") ? one("month") : undefined;
   const category = one("category"), merchant = one("merchant"), initialQ = one("q") ?? "";
+  const kind = one("kind") === "income" || one("kind") === "expense" ? one("kind") as "income" | "expense" : undefined;
   const { supabase } = await requireOwner();
   const { data: categories } = await supabase
     .from("categories").select("id, parent_id, name, color, kind").order("sort");
@@ -34,8 +36,9 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
     ? cats.filter((c) => c.id === category || c.parent_id === category).map((c) => c.id)
     : [];
 
-  // Commas, parentheses and wildcards would break PostgREST's or() filter, so the server match drops them.
-  const needle = initialQ.replace(/[,()*%\\]/g, " ").trim();
+  // Commas, parentheses, quotes and wildcards would break PostgREST's or() filter, so each becomes "_" (any 1
+  // character) and the match still finds the text around it.
+  const needle = initialQ.trim().replace(/[,()*%"\\]/g, "_");
   /** Applies the URL filters shared by the row list and the ledger total to a query on either table. */
   const scoped = <Q extends { gte: (c: string, v: string) => Q; lt: (c: string, v: string) => Q;
     is: (c: string, v: null) => Q; in: (c: string, v: string[]) => Q; eq: (c: string, v: string) => Q;
@@ -48,7 +51,8 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
     if (needle) r = r.or(`merchant_norm.ilike.*${needle}*,raw_description.ilike.*${needle}*`);
     return r;
   };
-  const filtered = Boolean(month || category || merchant || needle);
+  const filtered = Boolean(month || category || merchant || needle || kind);
+  const kindIds = cats.filter((c) => c.kind === kind).map((c) => c.id);
 
   let q = supabase
     .from("transactions")
@@ -61,13 +65,20 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
     .limit(1000);
   if (reviewOnly) q = q.eq("needs_review", true);
   q = scoped(q);
+  // Same predicates as cash-flow.ts incomeOf/spendOf: the category's kind, and money in for income.
+  if (kind) q = q.in("category_id", kindIds);
+  if (kind === "income") q = q.gt("amount", 0);
 
   const [{ data: txns, error }, { data: accounts }, ledger] = await Promise.all([
     q,
     supabase.from("accounts").select("id, name, institution_name, mask").order("institution_name"),
     filtered && !reviewOnly
-      ? pageAll((from, to) => scoped(supabase.from("v_ledger").select("id, amount, net_amount")).order("id")
-        .range(from, to))
+      ? pageAll((from, to) => {
+        let l = scoped(supabase.from("v_ledger").select("id, amount, net_amount"));
+        if (kind) l = l.eq("category_kind", kind);
+        if (kind === "income") l = l.gt("net_amount", 0);
+        return l.order("id").range(from, to);
+      })
       : Promise.resolve(null),
   ]);
   const net = ledger?.reduce((t, r) => t + Number(r.net_amount ?? 0), 0) ?? null;
@@ -93,13 +104,14 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
         (t.accounts.mask ? ` ••${t.accounts.mask}` : ""),
   }));
 
-  const base = { month, category, merchant, q: initialQ || undefined, review: reviewOnly ? "1" : undefined };
+  const base = { month, category, kind, merchant, q: initialQ || undefined, review: reviewOnly ? "1" : undefined };
   const chips = [
     month && { k: "month", label: monthLabel(`${month}-01`) },
     category && {
       k: "category",
       label: category === "none" ? "Uncategorized" : (cats.find((c) => c.id === category)?.name ?? category),
     },
+    kind && { k: "kind", label: kind === "income" ? "Income" : "Spending" },
     merchant && { k: "merchant", label: merchant },
   ].filter((c): c is { k: string; label: string } => Boolean(c));
 

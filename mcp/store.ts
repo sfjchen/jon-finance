@@ -237,10 +237,13 @@ export function supabaseStore(db: Db): Store {
       if (tickerOf.size === 0) return out;
       const rows = await pageAll((from, to) => db.from("security_prices").select("security_id, date, close")
         .in("security_id", [...tickerOf.keys()]).gte("date", since).order("security_id").order("date").range(from, to));
+      // 2 securities rows can share a ticker, so closes merge by date and come back sorted.
+      const by = new Map<string, Map<string, number>>();
       for (const r of rows) {
         const t = tickerOf.get(r.security_id)!;
-        out.set(t, [...(out.get(t) ?? []), [r.date, Number(r.close)]]);
+        by.set(t, (by.get(t) ?? new Map()).set(r.date, Number(r.close)));
       }
+      for (const [t, m] of by) out.set(t, [...m].sort((a, b) => a[0].localeCompare(b[0])));
       return out;
     },
     upsertNote: async (note) => {

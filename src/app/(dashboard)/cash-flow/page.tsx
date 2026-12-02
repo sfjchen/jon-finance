@@ -30,8 +30,9 @@ function thisMonth(): string {
 }
 
 /** Returns the link to the transactions of `month`, narrowed to `category` when given. */
-function txnHref(month: string, category?: string | null, merchant?: string): string {
+function txnHref(month: string, category?: string | null, merchant?: string, kind?: "income" | "expense"): string {
   const p = new URLSearchParams({ month });
+  if (kind) p.set("kind", kind);
   if (category !== undefined) p.set("category", category ?? "none");
   if (merchant) p.set("merchant", merchant);
   return `/transactions?${p}`;
@@ -135,12 +136,16 @@ export default async function CashFlowPage({ searchParams }: PageProps<"/cash-fl
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile
           label="Income" sub="positive income rows"
-          value={<Link href={txnHref(month)} className="hover:underline">{money(tot.income)}</Link>}
+          value={<Link href={txnHref(month, undefined, undefined, "income")} className="hover:underline">
+            {money(tot.income)}
+          </Link>}
         />
         <KpiTile
           label="Spending"
           sub={facts.reimbursed > 0 ? `${money(facts.reimbursed)} paid back by friends` : "net of refunds"}
-          value={<Link href={txnHref(month)} className="hover:underline">{money(tot.spending)}</Link>}
+          value={<Link href={txnHref(month, undefined, undefined, "expense")} className="hover:underline">
+            {money(tot.spending)}
+          </Link>}
         />
         <KpiTile label="Net" value={<Amount value={tot.net} className="text-xl" />} sub="income - spending" />
         <KpiTile

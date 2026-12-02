@@ -95,6 +95,9 @@ assert.equal(parseCik(JSON.stringify({ hits: { hits: [
   { _id: "999", _source: { entity: "Toast Holdings Ltd (TOSTX)" } },
   { _id: "1650164", _source: { entity: "Toast, Inc.  (TOST)  (CIK 0001650164)" } },
 ] } }), "TOST"), "1650164");
+assert.equal(parseCik(JSON.stringify({ hits: { hits: [
+  { _id: "1652044", _source: { entity: "Alphabet Inc.  (GOOG, GOOGN, GOOGM, GOOGL)  (CIK 0001652044)" } },
+] } }), "GOOGL"), "1652044", "1 ticker of a multi-class list");
 assert.equal(parseCik("not json", "TOST"), null);
 assert.equal(parseCik(JSON.stringify({ hits: { hits: [] } }), "TOST"), null);
 const f = parseFilings(JSON.stringify({ filings: { recent: {

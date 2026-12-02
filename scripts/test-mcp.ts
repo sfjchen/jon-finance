@@ -353,6 +353,9 @@ async function main(): Promise<void> {
   assert.equal((await call("save_note", draft)).changed, 0);
   assert.equal(notes.find((n) => n.ticker === "NBIS")?.source, "chat");
   assert.equal(((await call("stock")).watchlist as unknown[]).length, 2);
+  const mineNote = { ticker: "TOST", stance: "long", title: "Thesis", body: "x", reason: "owner asked" };
+  assert.equal(((await call("save_note", mineNote)).results as Array<{ status: string }>)[0]!.status, "skipped");
+  assert.equal(notes[0]!.body, "Restaurant OS");
 
   // Audit log: one line per real change, no names, descriptions or memos
   const lines = auditLines();

@@ -58,7 +58,8 @@ export default async function StockPage({ params }: PageProps<"/investments/[tic
   // Only a ticker the app knows or the quote source recognizes gets prices fetched, so a typo in the URL never
   // creates a securities row.
   if (!quote && ids.size === 0 && notes.length === 0) notFound();
-  const { prices } = await loadPrices(supabase, quote ? [ticker, BENCHMARK] : [BENCHMARK], addDays(today, -1830));
+  const known = quote !== null || ids.size > 0;
+  const { prices } = await loadPrices(supabase, known ? [ticker, BENCHMARK] : [BENCHMARK], addDays(today, -1830));
   const closes = closesOf(prices.get(ticker), quote);
   const bench = closesOf(prices.get(BENCHMARK), bQuote);
   const st = stockStats(closes, bench);
@@ -88,7 +89,10 @@ export default async function StockPage({ params }: PageProps<"/investments/[tic
 
   return (
     <div className="space-y-4">
-      <Link href="/investments" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <Link
+        href="/investments"
+        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
         <ArrowLeft className="size-3.5" /> Investments
       </Link>
 
@@ -148,7 +152,10 @@ export default async function StockPage({ params }: PageProps<"/investments/[tic
 
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-3">
-          <Section title="Thesis and journal" hint={notes.length ? `${notes.length} note${notes.length > 1 ? "s" : ""}` : undefined}>
+          <Section
+            title="Thesis and journal"
+            hint={notes.length ? `${notes.length} note${notes.length > 1 ? "s" : ""}` : undefined}
+          >
             <Notes ticker={ticker} notes={notes} />
           </Section>
           <Section title="My transactions" empty={txns.length === 0 && "No transactions in this ticker."}>
@@ -167,10 +174,16 @@ export default async function StockPage({ params }: PageProps<"/investments/[tic
                 {txns.map((x) => (
                   <TableRow key={x.id}>
                     <TableCell className="text-muted-foreground">{shortDate(x.date)} {x.date.slice(0, 4)}</TableCell>
-                    <TableCell className="capitalize">{x.subtype && x.subtype !== x.type ? x.subtype : x.type}</TableCell>
-                    <TableCell className="max-w-40 truncate text-muted-foreground">{acctName.get(x.account_id)}</TableCell>
+                    <TableCell className="capitalize">
+                      {x.subtype && x.subtype !== x.type ? x.subtype : x.type}
+                    </TableCell>
+                    <TableCell className="max-w-40 truncate text-muted-foreground">
+                      {acctName.get(x.account_id)}
+                    </TableCell>
                     <TableCell className="text-right tabular-nums">{qty(x.quantity)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{x.price === null ? "—" : money(x.price)}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {x.price === null ? "—" : money(x.price)}
+                    </TableCell>
                     <TableCell className="text-right"><Amount value={x.amount} /></TableCell>
                   </TableRow>
                 ))}
@@ -225,14 +238,17 @@ export default async function StockPage({ params }: PageProps<"/investments/[tic
                       className="flex items-center gap-3 px-4 py-2 hover:bg-muted/50">
                       <span className="w-12 shrink-0 font-mono text-xs">{f.form}</span>
                       <span className="flex-1 truncate">{f.title}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">{shortDate(f.date)} {f.date.slice(0, 4)}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {shortDate(f.date)} {f.date.slice(0, 4)}
+                      </span>
                     </a>
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="px-4 py-4 text-sm text-muted-foreground">
-                {sec.cik ? "No recent 10-K, 10-Q or 8-K." : "Not an SEC filer (a fund or foreign listing), or EDGAR is unreachable."}
+                {sec.cik ? "No recent 10-K, 10-Q or 8-K."
+                  : "Not an SEC filer (a fund or foreign listing), or EDGAR is unreachable."}
               </p>
             )}
             <div className="flex gap-4 border-t border-border px-4 py-2.5 text-xs">
