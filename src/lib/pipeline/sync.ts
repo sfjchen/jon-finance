@@ -14,6 +14,11 @@ import type { Tables, TablesInsert, Enums, Json } from "@/types/database";
 
 type Item = Tables<"plaid_items">;
 
+/** Cache row that marks the shared stages (transfers, categories, reimbursements) as taken by 1 sync. */
+const LOCK_KEY = "pipeline_lock";
+const LOCK_STALE_MS = 6 * 60_000;
+const LOCK_WAIT_MS = 150_000;
+
 export interface SyncResult {
   item_id: string;
   institution: string | null;
@@ -308,15 +313,31 @@ export async function syncItem(db: AdminClient, item: Item, trigger: "manual" | 
     for (const accountId of accountMap.values()) await reconcileOverlap(db, accountId, warnings);
     if (warnings.length) console.error("[sync] overlap reconciliation", warnings.join("; "));
 
-    const since = tx.earliest ?? daysAgo(45);
-    const tr = await detectTransfers(db, since);
-    result.transfers = tr.paired;
+    // The shared stages read every account, so banks linked back to back take turns here: the lock is
+    // a cache row whose primary key lets only 1 insert win. A lock left by a killed run is dropped
+    // once stale, and a sync that waited the whole window goes ahead, since every stage is idempotent.
+    const until = Date.now() + LOCK_WAIT_MS;
+    let locked = false;
+    while (!locked && Date.now() < until) {
+      await db.from("analytics_cache").delete().eq("key", LOCK_KEY)
+          .lt("computed_at", new Date(Date.now() - LOCK_STALE_MS).toISOString());
+      locked = !(await db.from("analytics_cache").insert({ key: LOCK_KEY, payload: { item: item.item_id } })).error;
+      if (!locked) await new Promise((r) => setTimeout(r, 3000));
+    }
+    let cat: Awaited<ReturnType<typeof categorizePending>>;
+    try {
+      const since = tx.earliest ?? daysAgo(45);
+      const tr = await detectTransfers(db, since);
+      result.transfers = tr.paired;
 
-    const cat = await categorizePending(db);
-    result.categorized = cat.categorized;
+      cat = await categorizePending(db);
+      result.categorized = cat.categorized;
 
-    const rb = await detectReimbursements(db, since);
-    result.reimbursements = rb.suggested + rb.confirmed;
+      const rb = await detectReimbursements(db, since);
+      result.reimbursements = rb.suggested + rb.confirmed;
+    } finally {
+      if (locked) await db.from("analytics_cache").delete().eq("key", LOCK_KEY);
+    }
 
     await db.from("plaid_items").update({ last_synced_at: new Date().toISOString(), status: "active", error_code: null, error_message: null }).eq("id", item.id);
     if (run) await db.from("sync_runs").update({ finished_at: new Date().toISOString(), status: "ok", added: tx.added, modified: tx.modified, removed: tx.removed, categorized: cat.categorized }).eq("id", run.id);

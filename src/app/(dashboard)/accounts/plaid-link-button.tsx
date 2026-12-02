@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePlaidLink } from "react-plaid-link";
 import { toast } from "sonner";
@@ -15,12 +15,17 @@ const OAUTH_KEY = "plaid-oauth";
  * own site (Chase, Wells Fargo, U.S. Bank) can send the whole tab away and back to /accounts with
  * `?oauth_state_id=`; Link then has to reopen with the same token, so the token is kept in
  * sessionStorage for that round trip and cleared when Link finishes or exits.
+ * Plaid's bank list cannot be filtered, so picking a bank whose id is in `linked` closes Link before
+ * its sign-in. A new bank's first sync runs on the server after the exchange, leaving the button free.
  */
-export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: string; label?: string }) {
+export function PlaidLinkButton(
+  { itemId, label = "Link account", linked = [] }: { itemId?: string; label?: string; linked?: string[] },
+) {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [returnUri, setReturnUri] = useState<string | undefined>(undefined);
+  const exitRef = useRef<((opts?: { force?: boolean }) => void) | null>(null);
 
   const fetchToken = useCallback(async () => {
     const res = await fetch("/api/plaid/link-token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(itemId ? { item_id: itemId } : {}) });
@@ -29,7 +34,7 @@ export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: s
     return json.link_token;
   }, [itemId]);
 
-  const { open, ready } = usePlaidLink({
+  const { open, ready, exit } = usePlaidLink({
     token,
     receivedRedirectUri: returnUri,
     onSuccess: async (public_token) => {
@@ -44,20 +49,25 @@ export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: s
         router.refresh();
         return;
       }
-      setBusy(true);
-      const t = toast.loading("Linking and running first sync…");
+      const t = toast.loading("Linking…");
+      setToken(null);
       try {
-        const res = await fetch("/api/plaid/exchange", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ public_token }) });
-        const json = (await res.json()) as { ok?: boolean; institution?: string; error?: string; result?: { added: number } };
+        const res = await fetch("/api/plaid/exchange", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ public_token }),
+        });
+        const json = (await res.json()) as { ok?: boolean; institution?: string; error?: string };
         if (!res.ok || !json.ok) throw new Error(json.error ?? "Exchange failed");
-        toast.success(`${json.institution ?? "Account"} linked · ${json.result?.added ?? 0} transactions`, { id: t });
+        toast.success(`${json.institution ?? "Account"} linked. Its first sync runs in the background.`, { id: t });
         router.refresh();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Link failed", { id: t });
-      } finally {
-        setBusy(false);
-        setToken(null);
       }
+    },
+    onEvent: (name, meta) => {
+      if (itemId || name !== "SELECT_INSTITUTION" || !meta.institution_id) return;
+      if (!linked.includes(meta.institution_id)) return;
+      exitRef.current?.({ force: true });
+      toast.info(`${meta.institution_name ?? "That bank"} is already linked. Pick another one.`);
     },
     onExit: (err) => {
       sessionStorage.removeItem(OAUTH_KEY);
@@ -66,6 +76,10 @@ export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: s
       setReturnUri(undefined);
     },
   });
+
+  useEffect(() => {
+    exitRef.current = exit;
+  }, [exit]);
 
   useEffect(() => {
     if (token && ready) open();
