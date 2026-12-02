@@ -1,13 +1,16 @@
 /**
  * Transactions page: loads the latest 1,000 matching rows. Search params `month` (YYYY-MM), `category`
  * (a primary id matches its detailed children, "none" matches uncategorized), `merchant` (exact merchant_norm)
- * and `q` (prefills the search box) filter in the query itself and show as removable chips. `review=1`
- * limits the list to the review queue.
+ * and `q` (merchant or description contains it, also prefills the search box) filter in the query itself and
+ * show as removable chips. `review=1` limits the list to the review queue. A filtered list shows its total net of
+ * friends' repayments from `v_ledger`, the number Cash flow and Home sum, so a drill-down ties out to the page
+ * that linked to it.
  */
 import Link from "next/link";
 import { X } from "lucide-react";
 import { requireOwner } from "@/lib/auth";
-import { monthLabel } from "@/lib/format";
+import { money, monthLabel } from "@/lib/format";
+import { pageAll } from "@/lib/load";
 import { shiftMonth } from "@/lib/analytics/cash-flow";
 import { TransactionsTable, type TxnRow } from "./transactions-table";
 
@@ -31,6 +34,22 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
     ? cats.filter((c) => c.id === category || c.parent_id === category).map((c) => c.id)
     : [];
 
+  // Commas, parentheses and wildcards would break PostgREST's or() filter, so the server match drops them.
+  const needle = initialQ.replace(/[,()*%\\]/g, " ").trim();
+  /** Applies the URL filters shared by the row list and the ledger total to a query on either table. */
+  const scoped = <Q extends { gte: (c: string, v: string) => Q; lt: (c: string, v: string) => Q;
+    is: (c: string, v: null) => Q; in: (c: string, v: string[]) => Q; eq: (c: string, v: string) => Q;
+    or: (f: string) => Q }>(x: Q): Q => {
+    let r = x;
+    if (month) r = r.gte("posted_date", `${month}-01`).lt("posted_date", `${shiftMonth(month, 1)}-01`);
+    if (category === "none") r = r.is("category_id", null);
+    else if (category) r = r.in("category_id", catIds.length ? catIds : [category]);
+    if (merchant) r = r.eq("merchant_norm", merchant);
+    if (needle) r = r.or(`merchant_norm.ilike.*${needle}*,raw_description.ilike.*${needle}*`);
+    return r;
+  };
+  const filtered = Boolean(month || category || merchant || needle);
+
   let q = supabase
     .from("transactions")
     .select("id, posted_date, amount, raw_description, merchant_raw, merchant_norm, category_id, category_source, category_confidence, needs_review, is_transfer, pending, logo_url, account_id, accounts!inner(name, institution_name, mask, kind)")
@@ -39,15 +58,18 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
     .order("created_at", { ascending: false })
     .limit(1000);
   if (reviewOnly) q = q.eq("needs_review", true);
-  if (month) q = q.gte("posted_date", `${month}-01`).lt("posted_date", `${shiftMonth(month, 1)}-01`);
-  if (category === "none") q = q.is("category_id", null);
-  else if (category) q = q.in("category_id", catIds.length ? catIds : [category]);
-  if (merchant) q = q.eq("merchant_norm", merchant);
+  q = scoped(q);
 
-  const [{ data: txns, error }, { data: accounts }] = await Promise.all([
+  const [{ data: txns, error }, { data: accounts }, ledger] = await Promise.all([
     q,
     supabase.from("accounts").select("id, name, institution_name, mask").order("institution_name"),
+    filtered && !reviewOnly
+      ? pageAll((from, to) => scoped(supabase.from("v_ledger").select("id, amount, net_amount")).order("id")
+        .range(from, to))
+      : Promise.resolve(null),
   ]);
+  const net = ledger?.reduce((t, r) => t + Number(r.net_amount ?? 0), 0) ?? null;
+  const gross = ledger?.reduce((t, r) => t + Number(r.amount ?? 0), 0) ?? null;
   if (error) throw new Error(error.message);
 
   const rows: TxnRow[] = (txns ?? []).map((t) => ({
@@ -82,7 +104,17 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
     <div className="space-y-4">
       <div className="flex items-baseline justify-between">
         <h1 className="text-xl font-semibold tracking-tight">Transactions</h1>
-        <p className="text-xs text-muted-foreground tabular-nums">{rows.length}{rows.length === 1000 ? "+" : ""} rows{reviewOnly ? " · review queue" : ""}</p>
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {net !== null ? (
+            <span className="mr-2 text-sm text-foreground" title="Sum of v_ledger.net_amount, as on Cash flow">
+              Total {money(net)}
+              {gross !== null && Math.abs(gross - net) >= 0.01 ? (
+                <span className="text-xs text-muted-foreground"> ({money(gross)} before repayments)</span>
+              ) : null}
+            </span>
+          ) : null}
+          {rows.length}{rows.length === 1000 ? "+" : ""} rows{reviewOnly ? " · review queue" : ""}
+        </p>
       </div>
       {chips.length ? (
         <div className="flex flex-wrap items-center gap-2">
