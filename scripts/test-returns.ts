@@ -2,7 +2,8 @@
  * Performance math tests on synthetic data with hand-checked expected values: positions walked back through
  * buys, sells and transfers, the daily value series, TWR (a buy held through a price change, a mid-window
  * contribution, a full sell, a cash and a reinvested dividend), XIRR against closed forms, the benchmark
- * replay and every "unavailable" reason.
+ * replay and every "unavailable" reason. Also covers split rows, cash and fee rows that carry a quantity, and the
+ * Yahoo chart parser on a hand-written fixture.
  * Usage: npx tsx scripts/test-returns.ts
  */
 import assert from "node:assert/strict";
@@ -10,6 +11,7 @@ import {
   addDays, benchmarkReplay, dateRange, externalFlows, performance, portfolioSeries, positionsOverTime, priceOn,
   sumByDate, twr, xirr, type InvTx, type PriceMap,
 } from "../src/lib/analytics/returns";
+import { parseYahoo } from "../src/lib/pipeline/prices";
 
 /** Asserts two numbers agree within 1e-9. */
 function near(a: number | undefined, b: number, msg: string) {
@@ -60,6 +62,41 @@ assert.equal(at("2026-02-09"), 100, "sell of 20 added back");
 assert.equal(at("2026-01-30"), 100);
 assert.equal(at("2026-01-29"), 10, "buy of 90 removed going back");
 assert.equal(pq.size, 31);
+
+// Cash and fee rows never move shares, even with a quantity. A 2:1 split on 01-20 (10 raw shares become 20)
+// doubles the 5-share buy of 01-10 into today's units.
+const sp = positionsOverTime([{ ticker: "AAA", quantity: 20 }], [
+  tx("2026-01-10", "buy", "AAA", 5, 100),
+  tx("2026-01-20", "transfer", "AAA", 10, null, "split", 0),
+  tx("2026-01-25", "cash", "AAA", 3, null, "dividend", 6),
+  tx("2026-01-26", "fee", "AAA", -1, null, "account fee", -2),
+], "2026-01-05", "2026-01-31");
+assert.equal(sp.get("2026-01-31")?.get("AAA"), 20);
+assert.equal(sp.get("2026-01-24")?.get("AAA"), 20, "cash and fee rows leave shares alone");
+assert.equal(sp.get("2026-01-19")?.get("AAA"), 20, "the split adds no shares in adjusted units");
+assert.equal(sp.get("2026-01-10")?.get("AAA"), 20);
+assert.equal(sp.get("2026-01-09")?.get("AAA"), 10, "the pre-split buy of 5 counts as 10");
+const spf = externalFlows([
+  tx("2026-01-20", "transfer", "AAA", 10, null, "split", 0),
+  tx("2026-01-25", "cash", "AAA", 3, null, "miscellaneous", 6),
+  tx("2026-01-26", "fee", "AAA", -1, 50, "account fee", -2),
+], () => 50);
+assert.deepEqual(spf.flows, [], "splits, cash rows with a quantity and fees are not flows");
+
+// Yahoo parser: exchange-time dates (02:00 UTC on 01-02 is 01-01 in New York), null and zero closes dropped,
+// split dates listed; "Not Found" is no data; HTML, other errors and non-chart JSON are null.
+const yf = parseYahoo(JSON.stringify({ chart: { error: null, result: [{
+  meta: { gmtoffset: -18000 }, timestamp: [1767319200, 1767623400, 1767709800, 1767796200],
+  indicators: { quote: [{ close: [50, null, 51.5, 0] }], adjclose: [{ adjclose: [49, null, 50.5, 0] }] },
+  events: { splits: { 1767709800: { date: 1767709800, numerator: 2, denominator: 1 } } },
+}] } }));
+assert.deepEqual(yf, { rows: [["2026-01-01", 50], ["2026-01-06", 51.5]], splits: ["2026-01-06"] });
+assert.deepEqual(parseYahoo('{"chart":{"result":null,"error":{"code":"Not Found"}}}'), { rows: [], splits: [] });
+assert.equal(parseYahoo('{"chart":{"result":null,"error":{"code":"Too Many Requests"}}}'), null);
+assert.equal(parseYahoo("<html><script>check()</script></html>"), null);
+assert.equal(parseYahoo('{"finance":{"error":{}}}'), null);
+assert.equal(parseYahoo("null"), null);
+assert.deepEqual(parseYahoo('{"chart":{"result":[{"meta":{}}]}}'), { rows: [], splits: [] }, "empty window");
 
 // Cash flows: buys in, sells and paid dividends out, a reinvested dividend nets to 0, deposits ignored.
 const ef = externalFlows([

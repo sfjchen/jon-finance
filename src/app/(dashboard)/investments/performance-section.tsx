@@ -67,8 +67,9 @@ export function PerformanceSection({ perf, bench }: { perf: Record<WindowKey, Pe
       </Tabs>
       <p className="px-4 pb-4 text-xs text-muted-foreground">
         Buys count as contributions, sells and paid-out dividends as withdrawals, since cash inside the brokerage is not
-        tracked. {bench} is its price return without dividends, so the comparison favors the portfolio
-        slightly.
+        tracked. Prices are split-adjusted closes without dividends. The portfolio&apos;s dividends count as return
+        through its transactions, while {bench} is a price return only, so the comparison favors the portfolio by
+        about {bench}&apos;s dividend yield.
       </p>
     </Section>
   );

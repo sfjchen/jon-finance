@@ -5,15 +5,21 @@
  * Every function returns `{ ok: true, ... }` or `{ ok: false, reason }`, so the page shows "unavailable" plus
  * the reason instead of a wrong number (the approach of the open-source app Wealthfolio).
  *
- * Transaction mapping (Plaid `investment_transactions.type` / `subtype`, stored by `syncInvestments`):
+ * Transaction mapping (Plaid `investment_transactions.type` / `subtype`, stored by `syncInvestments`). Plaid's
+ * `quantity` is positive for buys and negative for sells, and its `amount` is positive when cash is debited; the
+ * sync negates `amount`, so a stored buy is negative and a stored dividend positive.
  * - buy: adds |quantity| shares, a contribution of |amount|. Reinvestment subtypes are also buys.
  * - sell: removes |quantity| shares, a withdrawal of |amount|.
  * - cash with a security and a dividend, interest or capital gain subtype: income paid out of the position, a
  *   withdrawal of `amount`. A reinvested dividend is that withdrawal plus the buy contribution, so it nets out
  *   and the dividend counts as return.
- * - transfer, cash and fee rows with a quantity: signed share change (positive in, negative out). An in-kind
- *   transfer is a contribution or withdrawal valued at its price, else the close of that day.
- * - cancel, and every other row without a quantity: no change to shares or flows.
+ * - transfer with subtype split: `quantity` is the shares the split added (negative for a reverse split). No flow,
+ *   and every earlier quantity of that security is rescaled by the split ratio to match split-adjusted closes.
+ * - other transfers (Plaid: "modifies a position, but not through buy/sell"): signed share change, positive in,
+ *   following the buy/sell sign. An in-kind transfer is a contribution or withdrawal valued at its price, else the
+ *   close of that day. Plaid does not document the sign for transfers, so this follows buy/sell.
+ * - cash ("modifies a cash position") and fee ("a fee on the account") rows never change shares, even when an
+ *   institution fills in `quantity`. Cancel and every other row: no change to shares or flows.
  *
  * Assumption: cash balances inside brokerage accounts are not tracked per day, so the invested positions are
  * the portfolio. Money entering the positions (buys) is a contribution on its date, money leaving (sells, paid
@@ -21,7 +27,7 @@
  * dividend whose cash row is missing counts as a contribution and slightly understates the return.
  *
  * The TWR applies each flow at the start of its day, valued at the previous close, so a sub-period return is
- * exactly the price move on the shares held. The value series assumes closes are split-adjusted.
+ * exactly the price move on the shares held. Closes are split-adjusted and not dividend-adjusted (see `prices.ts`).
  */
 
 export type Res<T> = ({ ok: true } & T) | { ok: false; reason: string };
@@ -111,22 +117,37 @@ export function priceOn(m: Map<string, number> | undefined, d: string): number |
   return null;
 }
 
+/** Tells whether a row is a stock split (Plaid type transfer, subtype split). */
+const isSplit = (t: InvTx) => t.type === "transfer" && t.subtype === "split";
+
 /**
  * Walks the transactions backward from the current holdings and returns the shares of each security at the close
- * of every date from `start` to `end`. Rows after `end` are ignored.
+ * of every date from `start` to `end`, in the units of the current holdings. A split row changes no count; it
+ * scales the quantities of the rows before it by the split ratio (rows on its day count as after it). Rows after
+ * `end` are ignored.
  */
 export function positionsOverTime(hold: HoldQ[], txns: InvTx[], start: string, end: string): QtyByDate {
   const cur = new Map<string, number>();
   for (const h of hold) cur.set(h.ticker, (cur.get(h.ticker) ?? 0) + h.quantity);
   const byDate = new Map<string, InvTx[]>();
+  const fac = new Map<string, number>();
   for (const t of txns) if (t.ticker && t.date <= end) byDate.set(t.date, [...(byDate.get(t.date) ?? []), t]);
   const out: QtyByDate = new Map();
   for (let d = end; d >= start; d = addDays(d, -1)) {
     out.set(d, new Map(cur));
-    for (const t of byDate.get(d) ?? []) {
+    const rows = byDate.get(d) ?? [];
+    for (const t of [...rows.filter((x) => !isSplit(x)), ...rows.filter(isSplit)]) {
+      const k = t.ticker!;
+      const f = fac.get(k) ?? 1;
       const q = Math.abs(t.quantity ?? 0);
-      const dq = t.type === "buy" ? q : t.type === "sell" ? -q : t.type === "cancel" ? 0 : t.quantity ?? 0;
-      cur.set(t.ticker!, (cur.get(t.ticker!) ?? 0) - dq);
+      if (isSplit(t)) {
+        const after = (cur.get(k) ?? 0) / f;
+        const before = after - (t.quantity ?? 0);
+        if (before > EPS && after > EPS) fac.set(k, (f * after) / before);
+        continue;
+      }
+      const dq = t.type === "buy" ? q : t.type === "sell" ? -q : t.type === "transfer" ? t.quantity ?? 0 : 0;
+      cur.set(k, (cur.get(k) ?? 0) - dq * f);
     }
   }
   return out;
@@ -188,7 +209,7 @@ export function externalFlows(
     } else if (t.type === "cash" && INCOME.test(t.subtype ?? "") && q === 0 && t.amount > 0) {
       flows.push({ date: t.date, amount: -t.amount });
       income.push({ date: t.date, amount: t.amount });
-    } else if (q !== 0 && t.type !== "cancel") {
+    } else if (q !== 0 && t.type === "transfer" && !isSplit(t)) {
       const p = t.price ?? priceAt(t.ticker, t.date);
       if (p === null) skipped++;
       else flows.push({ date: t.date, amount: q * p });

@@ -1,11 +1,18 @@
 /**
- * Daily close loader for the Investments performance numbers. Fetches Stooq's keyless CSV for a list of US
- * tickers and upserts the closes into `security_prices`, adding a `securities` row for a ticker (such as the
- * benchmark) that no holding created. Only dates after the latest stored one are fetched. Sends the ticker
- * symbol only, never throws and reports problems as warnings. Writes need the service role.
+ * Daily close loader for the Investments performance numbers. Fetches Yahoo Finance's keyless chart JSON for a list
+ * of US tickers and upserts the closes into `security_prices`, adding a `securities` row for a ticker (such as the
+ * benchmark) that no holding created. Only dates after the latest stored one are fetched, and only completed days
+ * (before today) are stored. Sends the ticker symbol only (no cookies or identifiers), never throws and reports
+ * problems as warnings. Writes need the service role, which the caller passes in, so the file itself holds no
+ * secrets and stays importable by the parser tests.
+ *
+ * Close vs adjusted close: stores Yahoo's `close`, which is split-adjusted but not dividend-adjusted (checked on
+ * NVDA's 10:1 split of 2024-06-10: 2024-06-07 closes at 120.89, not about 1209, and `adjclose` sits below `close`
+ * by the later dividends). `returns.ts` already counts dividends through the transactions (paid ones as
+ * withdrawals, reinvested ones as buys), so dividend-adjusted prices would count them twice. Splits rescale every
+ * earlier close, so a response that reports a split inside the fetched dates triggers a refetch of the full
+ * history, which overwrites the stored closes. The benchmark uses the same closes, so it is a price return.
  */
-import "server-only";
-
 import type { AdminClient } from "@/lib/supabase/admin";
 import { addDays } from "@/lib/analytics/returns";
 import { isoDate } from "@/lib/format";
@@ -23,25 +30,52 @@ export interface PriceRefresh {
   warnings: string[];
 }
 
+/** The parts of Yahoo's chart response the loader reads. Every field is optional until checked. */
+interface Chart {
+  chart?: {
+    result?: Array<{
+      meta?: { gmtoffset?: number };
+      timestamp?: Array<number | null>;
+      indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+      events?: { splits?: Record<string, { date?: number }> };
+    }> | null;
+    error?: { code?: string } | null;
+  };
+}
+
 /**
- * Parses Stooq's CSV (Date,Open,High,Low,Close,Volume) into [date, close] pairs. Returns null when the body is
- * not that CSV, as with "No data" or a bot-check page.
+ * Parses Yahoo's chart JSON into [date, close] pairs (dates in the exchange's time zone, null closes dropped) and
+ * the dates of any splits. Returns empty lists when Yahoo reports no data for the symbol, and null when the body
+ * is not chart JSON, as with a bot-check or error page.
  */
-export function parseStooq(body: string): Array<[string, number]> | null {
-  const lines = body.trim().split(/\r?\n/);
-  if (!/^date,open,high,low,close/i.test(lines[0] ?? "")) return null;
-  const out: Array<[string, number]> = [];
-  for (const l of lines.slice(1)) {
-    const c = l.split(",");
-    const close = Number(c[4]);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(c[0] ?? "") && Number.isFinite(close) && close > 0) out.push([c[0]!, close]);
+export function parseYahoo(body: string): { rows: Array<[string, number]>; splits: string[] } | null {
+  let j: Chart;
+  try {
+    j = JSON.parse(body) as Chart;
+  } catch {
+    return null;
   }
-  return out;
+  const c = j?.chart;
+  if (!c || typeof c !== "object") return null;
+  const r = c.result?.[0];
+  if (!r) return c.error?.code === "Not Found" ? { rows: [], splits: [] } : null;
+  const off = typeof r.meta?.gmtoffset === "number" ? r.meta.gmtoffset : 0;
+  const day = (s: number) => new Date((s + off) * 1000).toISOString().slice(0, 10);
+  const ts = Array.isArray(r.timestamp) ? r.timestamp : [];
+  const close = r.indicators?.quote?.[0]?.close ?? [];
+  const rows: Array<[string, number]> = [];
+  for (const [i, s] of ts.entries()) {
+    const p = close[i];
+    if (typeof s === "number" && typeof p === "number" && Number.isFinite(p) && p > 0) rows.push([day(s), p]);
+  }
+  const splits = Object.values(r.events?.splits ?? {})
+    .flatMap((x) => (typeof x?.date === "number" ? [day(x.date)] : []));
+  return { rows, splits };
 }
 
 /**
  * Fetches and stores daily closes for the tickers. Skips symbols that are not plain US tickers, tickers already
- * stored through yesterday, and tickers Stooq has no data for.
+ * stored through yesterday, and tickers Yahoo has no data for.
  */
 export async function refreshPrices(db: AdminClient, tickers: string[]): Promise<PriceRefresh> {
   const res: PriceRefresh = { fetched: 0, failed: [], warnings: [] };
@@ -57,6 +91,7 @@ export async function refreshPrices(db: AdminClient, tickers: string[]): Promise
     const ids = new Map<string, string>();
     for (const s of secs ?? []) if (s.ticker && !ids.has(s.ticker)) ids.set(s.ticker, s.id);
     const today = isoDate();
+    const first = addDays(today, -HISTORY_DAYS);
     for (const t of want) {
       if (!ids.has(t)) {
         const { data, error: e } = await db.from("securities").insert({ ticker: t, name: t, type: "etf" })
@@ -70,33 +105,42 @@ export async function refreshPrices(db: AdminClient, tickers: string[]): Promise
       const id = ids.get(t)!;
       const { data: last } = await db.from("security_prices").select("date").eq("security_id", id)
         .order("date", { ascending: false }).limit(1);
-      const from = last?.[0] ? addDays(last[0].date, 1) : addDays(today, -HISTORY_DAYS);
+      let from = last?.[0] ? addDays(last[0].date, 1) : first;
       if (from >= today) continue;
       try {
-        const url = `https://stooq.com/q/d/l/?s=${t.toLowerCase().replace(".", "-")}.us&i=d`
-          + `&d1=${from.replaceAll("-", "")}&d2=${today.replaceAll("-", "")}`;
-        const r = await fetch(url, {
-          headers: { "User-Agent": "Mozilla/5.0 (compatible; price-refresh)" }, signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-        if (!r.ok) {
-          res.failed.push(t);
-          res.warnings.push(`${t}: HTTP ${r.status}`);
-          continue;
-        }
-        const body = await r.text();
-        const rows = parseStooq(body);
-        if (rows === null) {
-          const none = /^no data/i.test(body.trim());
-          res.warnings.push(`${t}: ${none ? "no data" : "no CSV returned (the source may have blocked the request)"}`);
-          if (!none) res.failed.push(t);
-          continue;
-        }
-        const fresh = rows.filter(([d]) => d >= from).map(([date, close]) => ({ security_id: id, date, close }));
-        for (let i = 0; i < fresh.length; i += CHUNK) {
-          const { error: e } = await db.from("security_prices")
-            .upsert(fresh.slice(i, i + CHUNK), { onConflict: "security_id,date" });
-          if (e) throw new Error(e.message);
-          res.fetched += Math.min(CHUNK, fresh.length - i);
+        // Runs once, or twice when a split inside the new dates means the stored closes need rescaling.
+        for (;;) {
+          const p1 = Math.floor(Date.parse(`${addDays(from, -1)}T00:00:00Z`) / 1000);
+          const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t.replace(".", "-"))}`
+            + `?period1=${p1}&period2=${Math.floor(Date.now() / 1000)}&interval=1d&events=split`;
+          const r = await fetch(url, {
+            headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store",
+          });
+          const parsed = r.ok || r.status === 404 ? parseYahoo(await r.text()) : null;
+          if (!parsed) {
+            res.failed.push(t);
+            res.warnings.push(`${t}: ${r.ok ? "no chart data returned (the source may have blocked the request)"
+              : `HTTP ${r.status}`}`);
+            break;
+          }
+          if (parsed.rows.length === 0) {
+            // A window of only weekend days or holidays is empty too; only a full-history miss is worth a warning.
+            if (from === first) res.warnings.push(`${t}: no data`);
+            break;
+          }
+          if (from > first && parsed.splits.some((d) => d >= from)) {
+            from = first;
+            continue;
+          }
+          const fresh = parsed.rows.filter(([d]) => d >= from && d < today)
+            .map(([date, close]) => ({ security_id: id, date, close }));
+          for (let i = 0; i < fresh.length; i += CHUNK) {
+            const { error: e } = await db.from("security_prices")
+              .upsert(fresh.slice(i, i + CHUNK), { onConflict: "security_id,date" });
+            if (e) throw new Error(e.message);
+            res.fetched += Math.min(CHUNK, fresh.length - i);
+          }
+          break;
         }
       } catch (e) {
         res.failed.push(t);
