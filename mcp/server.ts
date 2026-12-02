@@ -18,6 +18,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { config } from "dotenv";
 import type { Database } from "@/types/database";
 import { isoDate } from "@/lib/format";
+import { recentFilings } from "@/lib/pipeline/edgar";
+import { liveQuote } from "@/lib/pipeline/prices";
 import { buildServer } from "./app";
 import { supabaseStore } from "./store";
 
@@ -42,6 +44,7 @@ async function main(): Promise<void> {
     store: supabaseStore(db), today: () => isoDate(),
     auditPath: join(homedir(), "dev", "logs", "jon-finance-mcp.log"),
     siteUrl: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://finance.sfjc.dev").replace(/\/$/, ""),
+    market: { quote: liveQuote, filings: recentFilings },
   });
   await server.connect(new StdioServerTransport());
 }

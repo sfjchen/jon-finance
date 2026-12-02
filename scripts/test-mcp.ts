@@ -13,6 +13,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { LedgerRow } from "../src/lib/analytics/ledger";
 import { breakdown, monthTotals } from "../src/lib/analytics/cash-flow";
+import { addDays } from "../src/lib/analytics/recurring";
+import type { Closes, Note } from "../src/lib/analytics/stock";
 import { categoryById, primaryOf } from "../src/lib/categories";
 import type { LinkRow } from "../src/lib/reimbursements/summary";
 import { buildServer } from "../mcp/app";
@@ -90,6 +92,14 @@ function ledgerRow(t: TxnRow): LedgerRow {
   };
 }
 
+const notes: Note[] = [
+  { id: "n1", ticker: "TOST", stance: "long", title: "Thesis", body: "Restaurant OS", source: null, as_of: TODAY },
+  { id: "n2", ticker: null, stance: null, title: "Rules", body: "No single name over 10%", source: null, as_of: TODAY },
+];
+/** 60 daily fixture closes from 2026-10-01, rising `step` a day. */
+const closes = (base: number, step: number): Closes =>
+  Array.from({ length: 60 }, (_, i): [string, number] => [addDays("2026-10-01", i), base + step * i]);
+
 const store: Store = {
   accounts: async () => ACCTS,
   ledger: async (since) => txns.filter((t) => !t.is_transfer && t.posted_date >= since).map(ledgerRow),
@@ -137,6 +147,14 @@ const store: Store = {
     writes.push(`alias ${k}`);
     aliases.set(k, name);
   },
+  notes: async () => notes.map((n) => ({ ...n })),
+  closes: async (tickers) => new Map(tickers.map((t) => [t, t === "SPY" ? closes(400, 0) : closes(100, 1)])),
+  upsertNote: async (n) => {
+    writes.push(`note ${n.ticker}`);
+    const old = notes.find((x) => x.ticker === n.ticker && x.title === n.title);
+    if (old) Object.assign(old, n);
+    else notes.push({ ...n, id: `n${notes.length + 1}` });
+  },
 };
 
 /** Returns the audit log lines written so far. */
@@ -146,7 +164,10 @@ function auditLines(): string[] {
 
 /** Connects a client to a server built on the fixture Store and runs every check in order. */
 async function main(): Promise<void> {
-  const server = buildServer({ store, today: () => TODAY, auditPath, siteUrl: "https://app.test" });
+  const server = buildServer({
+    store, today: () => TODAY, auditPath, siteUrl: "https://app.test",
+    market: { quote: async () => null, filings: async () => ({ cik: null, filings: [] }) },
+  });
   const client = new Client({ name: "test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -163,8 +184,8 @@ async function main(): Promise<void> {
   const tools = (await client.listTools()).tools;
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     "accounts", "cards", "cash_flow", "categories", "investments", "link_repayment", "look_offs", "mark_transfer",
-    "net_worth", "recurring", "reimbursements", "rename_person", "review_link", "review_queue", "search_transactions",
-    "set_category",
+    "net_worth", "recurring", "reimbursements", "rename_person", "review_link", "review_queue", "save_note",
+    "search_transactions", "set_category", "stock",
   ]);
   for (const t of tools) assert.ok(t.description && t.description.length > 40, `${t.name} has a description`);
   const prompts = (await client.listPrompts()).prompts.map((p) => p.name).sort();
@@ -207,6 +228,14 @@ async function main(): Promise<void> {
   const inv = await call("investments");
   const roth = (inv.tabs as Array<{ tab: string; totals: { gain: number } }>).find((t) => t.tab === "roth")!;
   assert.equal(roth.totals.gain, 200);
+  const wl = await call("stock");
+  assert.deepEqual((wl.watchlist as Array<{ ticker: string }>).map((w) => w.ticker), ["TOST"]);
+  assert.equal((wl.portfolio_notes as unknown[]).length, 1);
+  const vti = await call("stock", { ticker: "vti" });
+  assert.equal((vti.position as { quantity: number }).quantity, 2);
+  assert.equal(vti.price, 159, "last stored close without a live quote");
+  assert.ok((vti.returns as { m1: number }).m1 > 0);
+  await call("stock", { ticker: "ZZZZ" }, true);
   const cards = await call("cards");
   assert.equal((cards.cards as Array<{ due_soon_unpaid: boolean }>)[0]!.due_soon_unpaid, true);
 
@@ -315,14 +344,24 @@ async function main(): Promise<void> {
   assert.equal((await call("rename_person", rename)).changed, 0);
   assert.equal((await call("search_transactions", { person: "alex k" })).count, 1);
 
+  // Stock notes: stance pairing, dry run, replace by ticker and title, watchlist join
+  await call("save_note", { ticker: "NBIS", stance: null, title: "Why", reason: "owner asked" }, true);
+  const draft = { ticker: "nbis", stance: "watch", title: "Why", body: "GPU cloud", reason: "owner asked" };
+  assert.equal((await call("save_note", { ...draft, dry_run: true })).changed, 1);
+  assert.equal(notes.length, 2);
+  assert.equal((await call("save_note", draft)).changed, 1);
+  assert.equal((await call("save_note", draft)).changed, 0);
+  assert.equal(notes.find((n) => n.ticker === "NBIS")?.source, "chat");
+  assert.equal(((await call("stock")).watchlist as unknown[]).length, 2);
+
   // Audit log: one line per real change, no names, descriptions or memos
   const lines = auditLines();
-  assert.equal(lines.length, 6);
-  assert.equal(writes.length, 6);
+  assert.equal(lines.length, 7);
+  assert.equal(writes.length, 7);
   for (const l of lines) {
     const e = JSON.parse(l) as { ts: string; tool: string; id: string; reason: string };
     assert.ok(e.ts && e.tool && e.id && e.reason);
-    assert.doesNotMatch(l, /Alex|Sam Lee|NOPA|november|CORNER|PAYROLL/i);
+    assert.doesNotMatch(l, /Alex|Sam Lee|NOPA|november|CORNER|PAYROLL|GPU/i);
   }
 
   await client.close();

@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { money, percentDelta, shortDate } from "@/lib/format";
 import type { Stats } from "@/lib/analytics/stock";
-import type { Stance } from "./load";
+import type { Stance } from "@/lib/analytics/stock";
 import { StanceChip } from "./[ticker]/notes";
 
 export interface WatchRow {

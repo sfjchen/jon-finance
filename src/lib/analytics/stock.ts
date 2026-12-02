@@ -11,6 +11,19 @@ import { addDays } from "@/lib/analytics/returns";
 /** Ascending [date, close] pairs. */
 export type Closes = Array<[string, number]>;
 
+export type Stance = "long" | "short" | "watch" | "hold";
+
+/** One row of `stock_notes`: a thesis or journal entry on a ticker, or portfolio-wide context when ticker is null. */
+export interface Note {
+  id: string;
+  ticker: string | null;
+  stance: Stance | null;
+  title: string;
+  body: string;
+  source: string | null;
+  as_of: string;
+}
+
 export interface Stats {
   last: { date: string; close: number } | null;
   ret: Record<"d1" | "m1" | "ytd" | "y1", number | null>;

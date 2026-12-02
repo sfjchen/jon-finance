@@ -18,6 +18,7 @@ Read (same pure functions and windows as the pages, so numbers match them):
 | `recurring` | Subscriptions and bills, next date, price increases, due in 14 days |
 | `net_worth` | Cash, invested, owed, 30/365-day change, emergency months, per-account, history |
 | `investments` | Taxable and Roth holdings, gain, allocation, concentration, recent activity |
+| `stock` | One ticker: live price, my position, returns vs SPY, risk stats, my trades, notes, SEC filings. No ticker: watchlist and portfolio notes |
 | `cards` | Utilization, due dates, best card per category, reward leak |
 | `look_offs` | The home page's "Anything look off?" findings |
 | `reimbursements` | Owed per person and per purchase |
@@ -33,6 +34,7 @@ Write (review data only, idempotent, each takes a `reason`, returns before and a
 | `review_link` | Confirms or rejects a link; `source = 'user'` only with `owner_decided`, else `auto`; `reasons` stay the matcher's evidence |
 | `link_repayment` | Confirmed link with an amount, capped at what is left on both rows |
 | `rename_person` | Names or merges a counterparty (`person_aliases`) |
+| `save_note` | Writes a stock note (thesis, journal or portfolio context; replaces same ticker and title) |
 
 No tool deletes rows, reads or writes `plaid_items`, or calls Plaid. Descriptions and memos have digit runs of 6+ masked to the last 4.
 

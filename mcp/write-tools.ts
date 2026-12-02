@@ -1,7 +1,7 @@
 /**
- * Write tools of the jon-finance MCP server. They change only the app's own review data - a transaction's
- * category, review flag and transfer flag, reimbursement links and person names - never anything at a bank,
- * never `plaid_items`, and never delete a row. Every tool is idempotent (a call that changes nothing writes
+ * Write tools of the jon-finance MCP server. They change only the app's own data - a transaction's category,
+ * review flag and transfer flag, reimbursement links, person names and stock notes - never anything at a bank or
+ * brokerage, never `plaid_items`, and never delete a row. Every tool is idempotent (a call that changes nothing writes
  * nothing), refuses to overwrite a decision the owner made unless told to, takes a `reason`, returns the before
  * and after values, and appends one JSON line per change to the audit log (timestamp, tool, row id, before,
  * after, reason; no descriptions or names). `dry_run` reports the change without making it.
@@ -25,7 +25,7 @@ type Values = Record<string, unknown>;
 type Outcome = { id: string; status: "updated" | "would_update" | "unchanged" | "skipped"; why?: string;
   before?: Values; after?: Values };
 
-/** Registers the 5 write tools on `server`. */
+/** Registers the 6 write tools on `server`. */
 export function registerWriteTools(server: McpServer, ctx: Ctx): void {
   const { store } = ctx;
 
@@ -231,6 +231,36 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
     const out = await apply("rename_person", key, { name: prior }, { name }, reason, dry_run,
       () => store.upsertAlias(key, name),
       { id: "person_alias", before: { named: prior !== null }, after: { named: true } });
+    return result(dry_run, [out]);
+  }));
+
+  server.registerTool("save_note", {
+    title: "Save a stock note",
+    description: "Writes one of my stock notes: a thesis or journal entry on a ticker with a stance (long, short, " +
+      "watch, hold), or portfolio-wide context without a ticker. A note with the same ticker and title is " +
+      "replaced; a ticker I do not hold joins the watchlist. Notes are my own text: write what I asked for, in my " +
+      "words. Never places a trade.",
+    inputSchema: {
+      ticker: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9.-]{0,9}$/).nullable()
+        .describe("Ticker, or null for a portfolio-wide note"),
+      stance: z.enum(["long", "short", "watch", "hold"]).nullable().describe("Required with a ticker, null without"),
+      title: z.string().trim().min(1).max(120),
+      body: z.string().max(8000).default(""),
+      reason: REASON,
+      dry_run: z.boolean().default(false),
+    },
+    annotations: WRITE,
+  }, ({ ticker, stance, title, body, reason, dry_run }) => guarded(async () => {
+    if ((ticker === null) !== (stance === null)) {
+      throw new Error("A ticker note needs a stance; a portfolio note has none");
+    }
+    const old = (await store.notes()).find((n) => n.ticker === ticker && n.title === title);
+    const before = old ? { stance: old.stance, body: old.body } : {};
+    const note = { ticker, stance, title, body, source: "chat", as_of: ctx.today() };
+    // The audit log records the ticker and whether text changed, never the note itself.
+    const out = await apply("save_note", ticker ?? "portfolio", before, { stance, body }, reason, dry_run,
+      () => store.upsertNote(note),
+      { id: ticker ?? "portfolio", before: { exists: !!old }, after: { stance, length: body.length } });
     return result(dry_run, [out]);
   }));
 }

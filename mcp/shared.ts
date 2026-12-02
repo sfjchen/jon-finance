@@ -5,6 +5,8 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { categoryById } from "@/lib/categories";
 import type { MatchTxn } from "@/lib/reimbursements/match";
+import type { Filing } from "@/lib/pipeline/edgar";
+import type { Quote } from "@/lib/pipeline/prices";
 import type { Store } from "./store";
 
 export interface Ctx {
@@ -15,6 +17,11 @@ export interface Ctx {
   auditPath: string;
   /** The app's origin, for links back to the page behind a number. */
   siteUrl: string;
+  /** Keyless market data the stock tool reads (Yahoo quote, SEC filings), injectable for tests. */
+  market: {
+    quote(ticker: string): Promise<Quote | null>;
+    filings(ticker: string): Promise<{ cik: string | null; filings: Filing[] }>;
+  };
 }
 
 /**

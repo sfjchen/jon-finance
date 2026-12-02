@@ -1,15 +1,16 @@
 /**
  * Data access for the MCP server. `Store` is the only way the tools touch the database, so its shape is the
  * whole read and write surface: reads select display-safe columns only (never `plaid_items`, tokens, Plaid ids
- * or full account numbers), and the 4 write methods can change only the app's own review data - a
- * transaction's category, review flag and transfer flag, reimbursement links, and person aliases. Nothing
- * deletes a row. `supabaseStore` backs it with the service-role client; the test backs it with fixture arrays.
+ * or full account numbers), and the 5 write methods can change only the app's own data - a transaction's
+ * category, review flag and transfer flag, reimbursement links, person aliases and stock notes. Nothing deletes
+ * a row. `supabaseStore` backs it with the service-role client; the test backs it with fixture arrays.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { loadLedger, type LedgerRow } from "@/lib/analytics/ledger";
 import type { HoldIn, SecIn } from "@/lib/analytics/investments";
 import type { NwPoint } from "@/lib/analytics/net-worth";
+import type { Closes, Note } from "@/lib/analytics/stock";
 import type { StatementIn } from "@/lib/analytics/rewards";
 import { loadLinks, pageAll } from "@/lib/load";
 import type { MatchTxn } from "@/lib/reimbursements/match";
@@ -119,6 +120,12 @@ export interface Store {
   updateLink(id: string, patch: LinkPatch): Promise<void>;
   upsertLink(link: NewLink): Promise<void>;
   upsertAlias(personKey: string, displayName: string): Promise<void>;
+  /** Every stock note, newest first. */
+  notes(): Promise<Note[]>;
+  /** Stored daily closes from `since`, by ticker, oldest first. */
+  closes(tickers: string[], since: string): Promise<Map<string, Closes>>;
+  /** Inserts or replaces the note with the same ticker and title. */
+  upsertNote(note: Omit<Note, "id">): Promise<void>;
 }
 
 const TXN_COLS = `id, account_id, posted_date, authorized_date, amount, raw_description, merchant_raw, merchant_norm,
@@ -220,6 +227,24 @@ export function supabaseStore(db: Db): Store {
     },
     upsertAlias: async (personKey, displayName) => {
       ok(await db.from("person_aliases").upsert({ person_key: personKey, display_name: displayName }));
+    },
+    notes: async () => ok(await db.from("stock_notes").select("id, ticker, stance, title, body, source, as_of")
+      .order("as_of", { ascending: false })) as Note[],
+    closes: async (tickers, since) => {
+      const out = new Map<string, Closes>();
+      const secs = tickers.length ? ok(await db.from("securities").select("id, ticker").in("ticker", tickers)) : [];
+      const tickerOf = new Map(secs.map((s) => [s.id, s.ticker!]));
+      if (tickerOf.size === 0) return out;
+      const rows = await pageAll((from, to) => db.from("security_prices").select("security_id, date, close")
+        .in("security_id", [...tickerOf.keys()]).gte("date", since).order("security_id").order("date").range(from, to));
+      for (const r of rows) {
+        const t = tickerOf.get(r.security_id)!;
+        out.set(t, [...(out.get(t) ?? []), [r.date, Number(r.close)]]);
+      }
+      return out;
+    },
+    upsertNote: async (note) => {
+      ok(await db.from("stock_notes").upsert(note, { onConflict: "ticker,title" }));
     },
   };
 }

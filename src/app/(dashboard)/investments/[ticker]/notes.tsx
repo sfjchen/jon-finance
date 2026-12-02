@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { isoDate, longDate } from "@/lib/format";
-import type { Note, Stance } from "../load";
+import type { Note, Stance } from "@/lib/analytics/stock";
 import { deleteNote, saveNote } from "./actions";
 
 export const STANCE: Record<Stance, string> = {

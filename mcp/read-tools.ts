@@ -1,9 +1,9 @@
 /**
  * Read tools of the jon-finance MCP server. Each one loads rows through the Store and runs the same pure
- * analytics function the matching page runs (cash flow, recurring, net worth, investments, cards, look-offs,
- * reimbursements), with the page's own windows, so a number in chat equals the number on the page. Amounts are
- * signed numbers (negative = money left the account), dates are ISO strings, and descriptions have long digit
- * runs masked.
+ * analytics function the matching page runs (cash flow, recurring, net worth, investments, stocks, cards,
+ * look-offs, reimbursements), with the page's own windows, so a number in chat equals the number on the page.
+ * Amounts are signed numbers (negative = money left the account), dates are ISO strings, and descriptions have
+ * long digit runs masked.
  */
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -16,6 +16,7 @@ import {
   breakdown as nwBreakdown, buckets, changeSince, emergencyMonths, essentialMonthly, rebuildHistory, shiftDays,
 } from "@/lib/analytics/net-worth";
 import { addDays, detectRecurring } from "@/lib/analytics/recurring";
+import { stockStats, type Closes } from "@/lib/analytics/stock";
 import {
   buildRanks, cardStatus, parseProgram, rewardLeak, toPurchases, whichCard, type RewardCard,
 } from "@/lib/analytics/rewards";
@@ -25,6 +26,8 @@ import { aliasName, summarize, type PersonLine } from "@/lib/reimbursements/summ
 import { guarded, redact, reply, txnView, type Ctx } from "./shared";
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
+const TICKER = z.string().trim().toUpperCase().pipe(z.string().regex(/^[A-Z][A-Z0-9.-]{0,9}$/, "a ticker like TOST"));
+const BENCHMARK = "SPY";
 const MONTH = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "YYYY-MM");
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
 /** Days of history the Recurring, Reimbursements and look-off views read, as on their pages. */
@@ -45,7 +48,7 @@ function personLine(p: PersonLine) {
   return { person: p.person, expected: p.expected, received: p.received, outstanding: p.outstanding };
 }
 
-/** Registers the 11 read tools on `server`. */
+/** Registers the 12 read tools on `server`. */
 export function registerReadTools(server: McpServer, ctx: Ctx): void {
   const { store } = ctx;
 
@@ -258,6 +261,72 @@ export function registerReadTools(server: McpServer, ctx: Ctx): void {
       };
     }));
     return reply({ tabs, url: `${ctx.siteUrl}/investments` });
+  }));
+
+  server.registerTool("stock", {
+    title: "Stock",
+    description: "With a ticker: live price and day change, my position across accounts (shares, value, cost, " +
+      "gain), 1D/1M/YTD/1Y returns against SPY, 52-week range, drawdowns, volatility, beta, my buys and sells, my " +
+      "notes on it, and recent SEC filings, as on its stock page. Without one: the watchlist (tickers with notes " +
+      "that I do not hold, with stance and latest note) and my portfolio-wide notes. Read only: nothing here " +
+      "trades or places orders.",
+    inputSchema: { ticker: TICKER.optional().describe("e.g. TOST; omit for the watchlist and portfolio notes") },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, ({ ticker }) => guarded(async () => {
+    const [accts, secRows, notes] = await Promise.all([store.accounts(), store.securities(), store.notes()]);
+    const inv = accts.filter((a) => a.kind === "investment" && a.is_active);
+    const held = await store.holdings(inv.map((a) => a.id));
+    const secs = new Map(secRows.map((s): [string, SecIn] => [s.id, s]));
+    const pos = buildPositions(held, secs).filter((p) => p.quantity !== 0);
+    if (!ticker) {
+      const heldT = new Set(pos.map((p) => p.ticker));
+      const latest = new Map<string, (typeof notes)[number]>();
+      for (const n of notes) if (n.ticker && !heldT.has(n.ticker) && !latest.has(n.ticker)) latest.set(n.ticker, n);
+      return reply({
+        watchlist: [...latest.values()].map((n) => ({
+          ticker: n.ticker, stance: n.stance, note: n.title, as_of: n.as_of,
+          url: `${ctx.siteUrl}/investments/${n.ticker}`,
+        })),
+        portfolio_notes: notes.filter((n) => !n.ticker).map((n) => ({ title: n.title, body: n.body, as_of: n.as_of })),
+        held: pos.map((p) => p.ticker).filter(Boolean),
+        url: `${ctx.siteUrl}/investments`,
+      });
+    }
+    const today = ctx.today();
+    const [quote, bQuote, sec, stored] = await Promise.all([
+      ctx.market.quote(ticker), ctx.market.quote(BENCHMARK), ctx.market.filings(ticker),
+      store.closes([ticker, BENCHMARK], addDays(today, -400)),
+    ]);
+    /** Appends the live price to stored closes when it is from a later day. */
+    const withLive = (c: Closes, q: typeof quote): Closes => {
+      const day = q?.time ? new Date(q.time * 1000).toISOString().slice(0, 10) : null;
+      return q && day && day > (c.at(-1)?.[0] ?? "") ? [...c, [day, q.price]] : c;
+    };
+    const st = stockStats(withLive(stored.get(ticker) ?? [], quote), withLive(stored.get(BENCHMARK) ?? [], bQuote));
+    const ids = new Set(secRows.filter((s) => s.ticker === ticker).map((s) => s.id));
+    const mine = notes.filter((n) => n.ticker === ticker);
+    if (!quote && ids.size === 0 && mine.length === 0) throw new Error(`No quote, holding or note for ${ticker}`);
+    const p = pos.find((x) => ids.has(x.security_id)) ?? null;
+    const trades = (await store.investmentTxns(inv.map((a) => a.id), 1000))
+      .filter((x) => x.security_id && ids.has(x.security_id) && (x.type === "buy" || x.type === "sell"));
+    return reply({
+      ticker, name: quote?.name ?? p?.name ?? null,
+      price: quote?.price ?? st.last?.close ?? null, prev_close: quote?.prevClose ?? null,
+      position: p && {
+        quantity: p.quantity, price: p.price, value: p.value, cost: p.cost, gain: p.gain, share_of_portfolio: p.share,
+        accounts: held.filter((h) => ids.has(h.security_id) && h.quantity !== 0)
+          .map((h) => ({ account: inv.find((a) => a.id === h.account_id)?.name, quantity: h.quantity })),
+      },
+      returns: st.ret, benchmark: BENCHMARK, benchmark_returns: st.bench,
+      range_52w: { high: quote?.hi52 ?? st.hi52, low: quote?.lo52 ?? st.lo52 },
+      max_drawdown: st.maxDD, current_drawdown: st.curDD, volatility: st.vol, beta: st.beta, correlation: st.corr,
+      trades: trades.map((x) => ({
+        date: x.date, side: x.type, quantity: x.quantity, price: x.price, amount: x.amount,
+      })),
+      notes: mine.map((n) => ({ stance: n.stance, title: n.title, body: n.body, as_of: n.as_of, source: n.source })),
+      filings: sec.filings,
+      url: `${ctx.siteUrl}/investments/${ticker}`,
+    });
   }));
 
   server.registerTool("cards", {

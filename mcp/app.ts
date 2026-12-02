@@ -13,8 +13,9 @@ Amounts are signed: negative = money left the account, positive = money arrived.
 from \`net\` (the amount after confirmed friend repayments) and match the app's pages; transfers between the
 owner's own accounts are excluded from both. Dates are ISO (YYYY-MM-DD, Pacific time). Quote numbers from the
 tools, link the \`url\` they return, and treat names and memos as private. Write tools change only the app's
-review data (categories, review and transfer flags, repayment links, person names): preview batches with
-dry_run, and set owner_decided only when the owner said so in this chat.`;
+own data (categories, review and transfer flags, repayment links, person names, stock notes): preview batches
+with dry_run, and set owner_decided only when the owner said so in this chat. Nothing can trade, place orders or
+move money; for a stock question, call \`stock\` and treat my notes as my views, not advice.`;
 
 /** Returns a server with every tool and prompt registered on `ctx`. */
 export function buildServer(ctx: Ctx): McpServer {

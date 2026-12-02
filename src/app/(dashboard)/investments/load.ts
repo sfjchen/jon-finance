@@ -12,23 +12,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { createClient } from "@/lib/supabase/server";
 import type { PriceMap } from "@/lib/analytics/returns";
 import type { HoldIn, SecIn } from "@/lib/analytics/investments";
+import type { Note } from "@/lib/analytics/stock";
 
 type Db = Awaited<ReturnType<typeof createClient>>;
 
 export const BENCHMARK = "SPY";
-
-export type Stance = "long" | "short" | "watch" | "hold";
-
-export interface Note {
-  id: string;
-  /** Null for a portfolio-wide note. */
-  ticker: string | null;
-  stance: Stance | null;
-  title: string;
-  body: string;
-  source: string | null;
-  as_of: string;
-}
 
 /** Converts a nullable numeric column to a number or null. */
 const num = (v: number | string | null) => (v === null ? null : Number(v));
