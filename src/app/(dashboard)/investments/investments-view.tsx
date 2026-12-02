@@ -53,7 +53,8 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile
           label="Total value" value={moneyCompact(t.value)}
-          sub={`${accounts.length} account${accounts.length === 1 ? "" : "s"}`}
+          sub={accounts.filter((a) => Math.abs(a.balance ?? 0) >= 1)
+            .map((a) => `${a.name} ${moneyCompact(a.balance ?? 0)}`).join(" · ")}
         />
         <KpiTile
           label="Cost basis" value={t.gain === null ? "—" : moneyCompact(t.cost)}
@@ -72,10 +73,6 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
             : `no position over ${CONCENTRATION_LIMIT * 100}%`}
         />
       </section>
-
-      <p className="text-xs text-muted-foreground">
-        Accounts: {accounts.map((a) => `${a.name} ${a.balance === null ? "" : money(a.balance)}`.trim()).join(" · ")}
-      </p>
 
       <PerformanceSection perf={perf} bench={bench} />
 
