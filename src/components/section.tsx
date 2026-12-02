@@ -10,7 +10,7 @@ export function Section(
 ) {
   return (
     <Card className="p-0 gap-0 shadow-none overflow-hidden">
-      <div className="px-4 py-3 border-b border-border flex items-baseline justify-between gap-3">
+      <div className="px-4 py-2.5 border-b border-border flex items-baseline justify-between gap-3">
         <h2 className="text-sm font-medium">{title}</h2>
         {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
       </div>

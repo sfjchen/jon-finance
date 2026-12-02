@@ -1,12 +1,11 @@
 /**
- * Accounts page: every linked account on 1 screen. Totals sit on top, each bank connection is a chip
- * with its sync state, and the accounts are grouped by what they hold (cash, cards, investments) in
- * compact rows, so nothing needs scrolling at a normal desktop height.
+ * Accounts page: every linked account on 1 screen. The totals share the title's line, each bank
+ * connection is a chip with its sync state, and the accounts sit in 3 side-by-side groups (cash,
+ * cards, investments) of compact rows, so nothing needs scrolling at a normal desktop height.
  */
 import { requireOwner } from "@/lib/auth";
 import { money, moneyCompact, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { KpiTile } from "@/components/kpi-tile";
 import { Section } from "@/components/section";
 import { PlaidLinkButton } from "./plaid-link-button";
 import { SyncButton } from "./sync-button";
@@ -61,12 +60,13 @@ export default async function AccountsPage() {
   const sum = (kinds: readonly string[]) =>
     all.filter((a) => kinds.includes(a.kind)).reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
   const cash = sum(["depository"]), owed = sum(["credit", "loan"]), invested = sum(["investment", "other"]);
+  const totals = [["Net", cash + invested - owed], ["Cash", cash], ["Invested", invested], ["Owed", owed]] as const;
   const groups = GROUPS
       .map((g) => ({ ...g, rows: all.filter((a) => (g.kinds as readonly string[]).includes(a.kind)) }))
       .filter((g) => g.rows.length);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <AutoRefresh active={syncing.size > 0} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -76,6 +76,14 @@ export default async function AccountsPage() {
             {env === "sandbox" ? " · Plaid sandbox" : ""}
           </p>
         </div>
+        <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1 tabular-nums">
+          {totals.map(([label, v]) => (
+            <div key={label} className="flex items-baseline gap-1.5">
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className={cn("font-semibold", label === "Net" ? "text-xl" : "text-base")}>{moneyCompact(v)}</dd>
+            </div>
+          ))}
+        </dl>
         <div className="flex items-center gap-2">
           <ImportCsvDialog accounts={all.map(({ id, name, institution_name, mask, kind, source }) => (
             { id, name, institution_name, mask, kind, source }
@@ -92,15 +100,8 @@ export default async function AccountsPage() {
         </p>
       ) : null}
 
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile label="Cash" value={moneyCompact(cash)} />
-        <KpiTile label="Owed" value={moneyCompact(owed)} />
-        <KpiTile label="Invested" value={moneyCompact(invested)} />
-        <KpiTile label="Net" value={moneyCompact(cash + invested - owed)} sub="cash + invested − owed" />
-      </section>
-
       {(items ?? []).length ? (
-        <ul className="flex flex-wrap gap-2">
+        <ul className="flex flex-wrap gap-1.5">
           {(items ?? []).map((item) => {
             const state = syncing.has(item.id) ? "syncing" : item.status === "active" ? "ok" : "broken";
             return (
@@ -109,7 +110,7 @@ export default async function AccountsPage() {
                 title={item.error_message ??
                     (item.last_synced_at ? `Synced ${shortDate(item.last_synced_at)}` : "Never synced")}
                 className={cn(
-                  "flex items-center gap-2 rounded-full border bg-card py-1 pl-1.5 pr-3 text-sm",
+                  "flex items-center gap-1.5 rounded-full border bg-card py-0.5 pl-1 pr-2.5 text-[13px]",
                   state === "broken" ? "border-destructive/50" : "border-border",
                 )}
               >
@@ -137,29 +138,32 @@ export default async function AccountsPage() {
         </Section>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-2 items-start">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 items-start">
         {groups.map((g) => (
           <Section key={g.title} title={g.title} hint={money(sum(g.kinds))}>
             <ul className="divide-y divide-border">
               {g.rows.map((a) => {
                 const item = a.plaid_item_id ? itemById.get(a.plaid_item_id) : undefined;
-                const label = (a.card_id && cardName.get(a.card_id)) || a.name;
-                const detail = a.kind === "credit" && a.credit_limit ? `of ${moneyCompact(a.credit_limit)} limit` :
-                    a.kind === "depository" && a.available_balance !== null ?
-                    `${money(a.available_balance)} available` : null;
+                // Wells Fargo repeats the mask inside the name ("Everyday Checking ...1488"); the mask shows once.
+                const label = ((a.card_id && cardName.get(a.card_id)) || a.name).replace(/\s*\.{2,}\d{2,4}$/, "");
+                const avail = Number(a.available_balance ?? a.current_balance ?? 0);
+                const detail = a.kind === "credit" && a.credit_limit ? `of ${moneyCompact(a.credit_limit)}` :
+                    a.kind === "depository" && Math.abs(avail - Number(a.current_balance ?? 0)) >= 1 ?
+                    `${moneyCompact(avail)} avail` : null;
                 return (
-                  <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                  <li
+                    key={a.id} title={`${a.institution_name}${a.source === "csv" ? " · CSV import" : ""}`}
+                    className="flex items-center justify-between gap-2 px-4 py-1.5 text-sm"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
                       <Logo item={item} />
                       <p className="truncate">
-                        <span className="font-medium">{label}</span>
-                        <span className="text-muted-foreground">
-                          {" · "}{a.institution_name}{a.mask ? ` ••${a.mask}` : ""}{a.source === "csv" ? " · CSV" : ""}
-                        </span>
+                        {label}
+                        {a.mask ? <span className="text-xs text-muted-foreground"> ••{a.mask}</span> : null}
                       </p>
                     </div>
                     <p className="tabular-nums shrink-0 text-right">
-                      {detail ? <span className="hidden sm:inline text-xs text-muted-foreground mr-2">{detail}</span> : null}
+                      {detail ? <span className="text-xs text-muted-foreground mr-2">{detail}</span> : null}
                       <span className="font-medium">{money(a.current_balance)}</span>
                     </p>
                   </li>
