@@ -670,6 +670,24 @@ export type Database = {
           },
         ]
       }
+      person_aliases: {
+        Row: {
+          created_at: string
+          display_name: string
+          person_key: string
+        }
+        Insert: {
+          created_at?: string
+          display_name: string
+          person_key: string
+        }
+        Update: {
+          created_at?: string
+          display_name?: string
+          person_key?: string
+        }
+        Relationships: []
+      }
       plaid_items: {
         Row: {
           access_token: string
@@ -726,6 +744,74 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      reimbursement_links: {
+        Row: {
+          amount: number
+          created_at: string
+          expense_id: string
+          id: string
+          reasons: string[]
+          repayment_id: string
+          score: number | null
+          source: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          expense_id: string
+          id?: string
+          reasons?: string[]
+          repayment_id: string
+          score?: number | null
+          source?: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          expense_id?: string
+          id?: string
+          reasons?: string[]
+          repayment_id?: string
+          score?: number | null
+          source?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reimbursement_links_expense_id_fkey"
+            columns: ["expense_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reimbursement_links_expense_id_fkey"
+            columns: ["expense_id"]
+            isOneToOne: false
+            referencedRelation: "v_ledger"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reimbursement_links_repayment_id_fkey"
+            columns: ["repayment_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reimbursement_links_repayment_id_fkey"
+            columns: ["repayment_id"]
+            isOneToOne: false
+            referencedRelation: "v_ledger"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       securities: {
         Row: {
@@ -800,6 +886,48 @@ export type Database = {
             columns: ["security_id"]
             isOneToOne: false
             referencedRelation: "securities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shared_expenses: {
+        Row: {
+          created_at: string
+          expected_back: number | null
+          shares: Json
+          transaction_id: string
+          updated_at: string
+          written_off: boolean
+        }
+        Insert: {
+          created_at?: string
+          expected_back?: number | null
+          shares?: Json
+          transaction_id: string
+          updated_at?: string
+          written_off?: boolean
+        }
+        Update: {
+          created_at?: string
+          expected_back?: number | null
+          shares?: Json
+          transaction_id?: string
+          updated_at?: string
+          written_off?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shared_expenses_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: true
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shared_expenses_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: true
+            referencedRelation: "v_ledger"
             referencedColumns: ["id"]
           },
         ]
@@ -1047,6 +1175,7 @@ export type Database = {
           merchant_norm: string | null
           merchant_raw: string | null
           needs_review: boolean | null
+          net_amount: number | null
           notes: string | null
           payment_channel: string | null
           pending: boolean | null
@@ -1057,6 +1186,7 @@ export type Database = {
           posted_date: string | null
           raw: Json | null
           raw_description: string | null
+          reimbursed_amount: number | null
           source: Database["public"]["Enums"]["data_source"] | null
           source_id: string | null
           superseded_by: string | null
@@ -1121,6 +1251,7 @@ export type Database = {
           income: number | null
           month: string | null
           needs: number | null
+          reimbursed: number | null
           spending: number | null
           txn_count: number | null
           wants: number | null

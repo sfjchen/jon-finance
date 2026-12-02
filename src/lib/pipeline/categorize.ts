@@ -4,12 +4,13 @@ import type { AdminClient } from "@/lib/supabase/admin";
 import { resolvePlaidCategory } from "@/lib/categories";
 import { displayNameFromNorm } from "@/lib/pipeline/normalize";
 import { classifyMerchants, type MerchantToClassify } from "@/lib/llm/gemini";
+import { memoCategory, p2pOf } from "@/lib/reimbursements/match";
 import type { Tables } from "@/types/database";
 
 type Txn = Pick<
   Tables<"transactions">,
   "id" | "account_id" | "amount" | "raw_description" | "merchant_raw" | "merchant_norm" | "merchant_id" |
-  "category_id" | "category_source" | "plaid_pfc_primary" | "plaid_pfc_detailed" | "plaid_pfc_confidence" | "is_transfer"
+  "category_id" | "category_source" | "plaid_pfc_primary" | "plaid_pfc_detailed" | "plaid_pfc_confidence" | "is_transfer" | "raw"
 >;
 type Rule = Tables<"category_rules">;
 type Merchant = Pick<Tables<"merchants">, "id" | "normalized_name" | "display_name" | "category_id" | "source" | "confidence" | "locked">;
@@ -32,12 +33,13 @@ function ruleMatches(rule: Rule, t: Txn): boolean {
 
 /**
  * Categorize every transaction whose category_source is 'none' (or all when `force`).
- * Order: user-locked merchant → rule → merchant cache → Plaid PFC (high confidence) → LLM → review.
+ * Order: user-locked merchant → person-to-person → rule → merchant cache → Plaid PFC (high confidence) → LLM → review.
+ * Person-to-person rows (Venmo, Zelle) stop at their own step: a friend's name is not a merchant and never goes to the LLM.
  */
-export async function categorizePending(db: AdminClient, opts: { force?: boolean; accountKinds?: Record<string, string> } = {}) {
+export async function categorizePending(db: AdminClient, opts: { force?: boolean } = {}) {
   const query = db
     .from("transactions")
-    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer")
+    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, raw")
     .is("superseded_by", null)
     .order("posted_date", { ascending: false })
     .limit(2000);
@@ -52,7 +54,8 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
   ]);
   const merchantByNorm = new Map<string, Merchant>((merchants ?? []).map((m) => [m.normalized_name, m]));
 
-  const accountKinds = opts.accountKinds ?? await loadAccountKinds(db);
+  const { data: accts } = await db.from("accounts").select("id, kind, institution_name");
+  const accountById = new Map((accts ?? []).map((a) => [a.id, a]));
 
   type Update = { id: string; category_id: string | null; category_source: Txn["category_source"]; category_confidence: number | null; merchant_id: string | null; needs_review: boolean; is_transfer?: boolean; is_excluded?: boolean };
   const updates: Update[] = [];
@@ -71,7 +74,20 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       updates.push({ id: t.id, category_id: m.category_id, category_source: "user", category_confidence: 1, merchant_id: m.id, needs_review: false });
       continue;
     }
-    // 2. rules
+    // 2. person-to-person: an inflow is not income (a confirmed reimbursement link nets it against the purchase),
+    //    an outflow takes its category from the memo, else waits in the review queue.
+    const acct = accountById.get(t.account_id);
+    const p = p2pOf({ ...t, institution: acct?.institution_name ?? "", account_kind: acct?.kind ?? "other" });
+    if (p) {
+      const cat = Number(t.amount) > 0 ? "TRANSFER_IN_OTHER_TRANSFER_IN" : memoCategory(p.memo);
+      updates.push({
+        id: t.id, category_id: cat, category_source: cat ? "rule" : "none", category_confidence: cat ? 0.7 : null,
+        merchant_id: m?.id ?? null, needs_review: !cat,
+      });
+      continue;
+    }
+
+    // 3. rules
     const rule = (rules ?? []).find((r) => ruleMatches(r, t));
     if (rule) {
       ruleHits.set(rule.id, (ruleHits.get(rule.id) ?? 0) + 1);
@@ -81,20 +97,20 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       });
       continue;
     }
-    // 3. merchant cache
+    // 4. merchant cache
     if (m?.category_id && m.source !== "none") {
       const conf = Number(m.confidence ?? 0.8);
       updates.push({ id: t.id, category_id: m.category_id, category_source: "merchant", category_confidence: conf, merchant_id: m.id, needs_review: conf < LLM_REVIEW_THRESHOLD });
       continue;
     }
-    // 4. Plaid PFC with high confidence
+    // 5. Plaid PFC with high confidence
     const plaidCat = resolvePlaidCategory(t.plaid_pfc_primary, t.plaid_pfc_detailed);
     const plaidConf = t.plaid_pfc_confidence;
     if (plaidCat && (plaidConf === "VERY_HIGH" || plaidConf === "HIGH")) {
       updates.push({ id: t.id, category_id: plaidCat, category_source: "plaid", category_confidence: plaidConf === "VERY_HIGH" ? 0.95 : 0.85, merchant_id: m?.id ?? null, needs_review: false });
       continue;
     }
-    // 5. collect for LLM
+    // 6. collect for LLM
     const bucket = unresolved.get(t.merchant_norm) ?? { txns: [] };
     bucket.txns.push(t);
     unresolved.set(t.merchant_norm, bucket);
@@ -112,7 +128,7 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
         merchant_norm: norm,
         sample_description: t0.merchant_raw || t0.raw_description,
         typical_amount: median,
-        account_kind: accountKinds[t0.account_id] ?? "unknown",
+        account_kind: accountById.get(t0.account_id)?.kind ?? "unknown",
         plaid_hint: t0.plaid_pfc_detailed ?? t0.plaid_pfc_primary ?? null,
       };
     });
@@ -181,9 +197,4 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
   }
 
   return { categorized: updates.length, llm: llmCount, review };
-}
-
-async function loadAccountKinds(db: AdminClient): Promise<Record<string, string>> {
-  const { data } = await db.from("accounts").select("id, kind");
-  return Object.fromEntries((data ?? []).map((a) => [a.id, a.kind]));
 }

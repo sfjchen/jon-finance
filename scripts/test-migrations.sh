@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+#
+# Applies every migration to a throwaway local Postgres and checks the reimbursement views and
+# trigger against fixture rows. Nothing here touches the Supabase project.
+# Needs a Postgres server binary: brew install postgresql@18 (or set PGBIN to another bin dir).
+# If initdb cannot find postgres.bki, Homebrew skipped linking the keg next to libpq. Link its data dirs:
+#   P=$(brew --prefix postgresql@18); ln -s $P/share/postgresql $(brew --prefix)/share/postgresql@18
+#   ln -s $P/lib/postgresql $(brew --prefix)/lib/postgresql@18
+# Usage: npm run test:sql
+#
+set -euo pipefail
+export PGOPTIONS="-c client_min_messages=warning"
+export LC_ALL=C   # macOS Postgres refuses to start under an unset or unknown locale
+
+PGBIN="${PGBIN:-$(brew --prefix postgresql@18)/bin}"
+DIR="$(mktemp -d)"
+PORT=54399
+trap '"$PGBIN/pg_ctl" -D "$DIR/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$DIR"' EXIT
+
+"$PGBIN/initdb" -D "$DIR/data" -U postgres -A trust >/dev/null
+"$PGBIN/pg_ctl" -D "$DIR/data" -o "-p $PORT -k $DIR -c listen_addresses=''" -l "$DIR/log" -w start >/dev/null ||
+    { cat "$DIR/log"; exit 1; }
+run() { "$PGBIN/psql" -h "$DIR" -p "$PORT" -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
+
+# Stands in for what Supabase provides: its roles and auth.jwt().
+run <<'SQL'
+create role anon; create role authenticated; create role service_role;
+create schema auth;
+create function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
+SQL
+
+for f in "$(dirname "$0")"/../supabase/migrations/*.sql; do run -f "$f" >/dev/null; done
+
+run <<'SQL'
+insert into accounts (id, source, institution_name, name, kind) values
+  ('00000000-0000-0000-0000-0000000000a1', 'csv', 'Chase', 'Card', 'credit'),
+  ('00000000-0000-0000-0000-0000000000a2', 'csv', 'Venmo', 'Venmo balance', 'depository'),
+  ('00000000-0000-0000-0000-0000000000a3', 'csv', 'Wells Fargo', 'Checking', 'depository');
+
+-- e1: $200 dinner, 3 friends repay $50 each (2 confirmed, 1 still a suggestion).
+-- e2: $60 August groceries, repaid $30 in September by a row categorized as income.
+-- e3: $80 purchase with a $20 merchant refund.
+insert into transactions (id, account_id, source, source_id, posted_date, amount, raw_description, merchant_norm, category_id) values
+  ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000a1', 'csv', 'e1', '2026-09-10', -200.00, 'NOPA', 'NOPA', 'FOOD_AND_DRINK_RESTAURANT'),
+  ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000a1', 'csv', 'e2', '2026-08-28', -60.00, 'COSTCO', 'COSTCO', 'FOOD_AND_DRINK_GROCERIES'),
+  ('00000000-0000-0000-0000-0000000000e3', '00000000-0000-0000-0000-0000000000a1', 'csv', 'e3', '2026-09-05', -80.00, 'TARGET', 'TARGET', 'GENERAL_MERCHANDISE_SUPERSTORES'),
+  ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-0000000000a1', 'csv', 'f3', '2026-09-08', 20.00, 'TARGET REFUND', 'TARGET', 'GENERAL_MERCHANDISE_SUPERSTORES'),
+  ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000a2', 'csv', 'b1', '2026-09-11', 50.00, 'Payment from A', 'A', 'TRANSFER_IN_OTHER_TRANSFER_IN'),
+  ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000000a2', 'csv', 'b2', '2026-09-12', 50.00, 'Payment from B', 'B', 'TRANSFER_IN_OTHER_TRANSFER_IN'),
+  ('00000000-0000-0000-0000-0000000000b3', '00000000-0000-0000-0000-0000000000a2', 'csv', 'b3', '2026-09-13', 50.00, 'Payment from C', 'C', 'TRANSFER_IN_OTHER_TRANSFER_IN'),
+  ('00000000-0000-0000-0000-0000000000b4', '00000000-0000-0000-0000-0000000000a3', 'csv', 'b4', '2026-09-02', 30.00, 'ZELLE FROM D', 'D', 'INCOME_OTHER_INCOME'),
+  ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a3', 'csv', 'c1', '2026-09-25', 1500.00, 'PAYROLL', 'PAYROLL', 'INCOME_WAGES');
+
+insert into reimbursement_links (expense_id, repayment_id, amount, status) values
+  ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000b1', 50, 'confirmed'),
+  ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000b2', 50, 'confirmed'),
+  ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000b3', 50, 'suggested'),
+  ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000b4', 30, 'confirmed');
+
+do $$
+declare sep record; aug record; n numeric; failed boolean := false;
+begin
+  select * into sep from v_monthly_cash_flow where month = '2026-09-01';
+  select * into aug from v_monthly_cash_flow where month = '2026-08-01';
+  assert sep.spending = 160, format('Sep spending %s, want 160 = (200 - 100) + (80 - 20)', sep.spending);
+  assert sep.income = 1500, format('Sep income %s, want 1500 (the applied $30 repayment is not income)', sep.income);
+  assert sep.reimbursed = 100, format('Sep reimbursed %s, want 100', sep.reimbursed);
+  assert aug.spending = 30, format('Aug spending %s, want 30 (cut lands in the purchase month)', aug.spending);
+
+  select net_amount into n from v_ledger where source_id = 'e1';
+  assert n = -100, format('e1 net %s, want -100 (the suggestion does not count)', n);
+  select net_amount into n from v_ledger where source_id = 'b4';
+  assert n = 0, format('b4 net %s, want 0', n);
+
+  -- A confirmed link may not push an expense past its amount, or point the wrong way.
+  begin
+    insert into reimbursement_links (expense_id, repayment_id, amount, status) values
+      ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000b3', 50, 'confirmed');
+  exception when others then failed := true;
+  end;
+  assert failed, 'over-linking e2 should fail';
+  failed := false;
+  begin
+    insert into reimbursement_links (expense_id, repayment_id, amount, status) values
+      ('00000000-0000-0000-0000-0000000000b3', '00000000-0000-0000-0000-0000000000e3', 10, 'confirmed');
+  exception when others then failed := true;
+  end;
+  assert failed, 'a link from an inflow "expense" should fail';
+
+  -- A repayment later paired as an own-account transfer stops counting.
+  update transactions set is_transfer = true where source_id = 'b1';
+  select net_amount into n from v_ledger where source_id = 'e1';
+  assert n = -150, format('e1 net %s after b1 became a transfer, want -150', n);
+
+  select count(*) into n from category_rules where pattern = 'ZELLE';
+  assert n = 0, 'the blanket ZELLE transfer rule should be gone';
+end $$;
+SQL
+echo "migrations apply cleanly and the reimbursement views pass"

@@ -13,7 +13,9 @@
     "db:types": "supabase gen types typescript --linked > src/types/database.ts",
     "db:migrations": "supabase migration list --linked",
     "db:stats": "tsx scripts/db-stats.ts",
-    "test:importers": "tsx scripts/test-importers.ts"
+    "test:importers": "tsx scripts/test-importers.ts",
+    "test:reimbursements": "tsx scripts/test-reimbursements.ts",
+    "test:sql": "bash scripts/test-migrations.sh"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

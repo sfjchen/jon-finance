@@ -7,6 +7,7 @@ import type { AccountKind } from "@/lib/importers/types";
 import { normalizeMerchant, sha256 } from "@/lib/pipeline/normalize";
 import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
+import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 
 export interface ImportRequest {
   filename: string;
@@ -28,6 +29,7 @@ export interface ImportResult {
   holdings: number;
   superseded: number;
   transfers: number;
+  reimbursements: number;
   categorized: number;
   dateRange: ParseResult["dateRange"];
   warnings: string[];
@@ -67,7 +69,7 @@ export async function runImport(db: AdminClient, req: ImportRequest): Promise<Im
   const result: ImportResult = {
     filename: req.filename, importer: importer.id, account_id: accountId, account_label: label,
     rows: parsed.transactions.length + parsed.investmentTransactions.length + parsed.holdings.length,
-    inserted: 0, skipped_duplicates: 0, investment_rows: 0, holdings: 0, superseded: 0, transfers: 0, categorized: 0,
+    inserted: 0, skipped_duplicates: 0, investment_rows: 0, holdings: 0, superseded: 0, transfers: 0, reimbursements: 0, categorized: 0,
     dateRange: parsed.dateRange, warnings: parsed.warnings,
   };
   if (prior) { result.alreadyImported = true; result.skipped_duplicates = result.rows; return result; }
@@ -166,6 +168,8 @@ export async function runImport(db: AdminClient, req: ImportRequest): Promise<Im
     const since = parsed.dateRange?.from ?? new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
     result.transfers = (await detectTransfers(db, since)).paired;
     result.categorized = (await categorizePending(db)).categorized;
+    const rb = await detectReimbursements(db, since);
+    result.reimbursements = rb.suggested + rb.confirmed;
   }
 
   await db.from("csv_imports").insert({
@@ -202,6 +206,7 @@ async function ensureSecurities(db: AdminClient, items: Array<{ ticker: string; 
 /**
  * When an account has both Plaid and CSV rows, mark CSV rows that match a Plaid row
  * (same amount, posted within ±3 days) as superseded so analytics count each transaction once.
+ * Reimbursement links on a superseded row move to the Plaid row, so confirmed links survive the swap.
  */
 export async function reconcileOverlap(db: AdminClient, accountId: string): Promise<number> {
   const { data: plaidRows } = await db.from("transactions").select("id, posted_date, amount").eq("account_id", accountId).eq("source", "plaid").eq("pending", false);
@@ -228,6 +233,9 @@ export async function reconcileOverlap(db: AdminClient, accountId: string): Prom
     if (best) {
       best.used = true;
       await db.from("transactions").update({ superseded_by: best.id }).eq("id", c.id);
+      await db.from("reimbursement_links").update({ expense_id: best.id }).eq("expense_id", c.id);
+      await db.from("reimbursement_links").update({ repayment_id: best.id }).eq("repayment_id", c.id);
+      await db.from("shared_expenses").update({ transaction_id: best.id }).eq("transaction_id", c.id);
       count += 1;
     }
   }

@@ -13,7 +13,8 @@ Single-user, read-only personal finance insights app. Data flows one way: instit
 │ /api/plaid/*     link token, public-token exchange                │
 │ /api/sync        Plaid transactions/sync + holdings + liabilities │ ◄── Vercel Cron (daily) + manual button
 │ /api/import/csv  parse per-institution CSV → normalized rows      │
-│ lib/pipeline/*   normalize → dedupe → transfers → categorize      │
+│ lib/pipeline/*   normalize → dedupe → transfers → categorize →    │
+│                  reimbursements                                   │
 │ lib/analytics/*  cash flow, recurring, rewards, returns, net worth│
 │ app/(dashboard)  pages read via Supabase session (RLS)            │
 └───────────────────────────────────────────────────────────────────┘
@@ -24,6 +25,7 @@ Single-user, read-only personal finance insights app. Data flows one way: instit
 │ core: accounts, transactions, balance_snapshots, holdings,         │
 │       securities, investment_transactions, security_prices         │
 │ enrichment: categories, merchants, category_rules, llm_cache       │
+│ sharing: reimbursement_links, shared_expenses, person_aliases      │
 │ config: cards, allowed_users, user_settings                        │
 │ RLS: owner-only read; pipeline writes via service role             │
 └────────────────────────────────────────────────────────────────────┘
@@ -39,19 +41,27 @@ Every transaction passes through the same stages regardless of source. Stages ar
 4. **Transfers.** Pair opposite-sign equal amounts across the user's own accounts within ± 5 days (card payments, Venmo cash-outs, brokerage deposits, savings moves). Both legs get `is_transfer = true` and a shared `transfer_group_id`, and are excluded from income and spending. Bank-side `VENMO` / `PAYPAL` lines whose counterpart exists in the Venmo/PayPal feed are transfers; unmatched ones stand as real spend/income. Credit-card payments are `LOAN_PAYMENTS.CREDIT_CARD_PAYMENT`, shown separately, never as spending.
 5. **Categorize** (first match wins, each stage records `category_source` and `category_confidence`):
    1. `user`: a locked merchant or a manual edit on the transaction.
-   2. `rule`: `category_rules` ordered by priority (regex or substring on `merchant_norm` / `raw_description`, optional account and amount bounds).
-   3. `merchant`: cached decision in `merchants` for this `merchant_norm`.
-   4. `plaid`: Plaid Personal Finance Category when `confidence_level` is `HIGH` or `VERY_HIGH`.
-   5. `llm`: Gemini, batched per unique unresolved `merchant_norm`, strict JSON `{category, confidence, reason}`, result written to `merchants` so it runs once per merchant forever. Low confidence lands in the review queue.
-6. **Snapshot.** Every sync writes one `balance_snapshots` row per account per day. Net worth history is derived from snapshots, never recomputed from transactions.
-7. **Derive.** Analytics are SQL views and TypeScript functions over the core tables (no separate warehouse). Heavy ones (recurring detection, reward leak, TWR) are computed on request and memoized in `analytics_cache` keyed by `(kind, params_hash, max(updated_at) of inputs)`.
+   2. `p2p`: a person-to-person row (Venmo, PayPal or Cash App balance payment, or a Zelle line). An inflow goes to `TRANSFER_IN_OTHER_TRANSFER_IN` so it is never income; an outflow takes its category from the memo (keyword and emoji lexicon), else lands in the review queue. These rows stop here: a friend's name never reaches the rules or the LLM.
+   3. `rule`: `category_rules` ordered by priority (regex or substring on `merchant_norm` / `raw_description`, optional account and amount bounds).
+   4. `merchant`: cached decision in `merchants` for this `merchant_norm`.
+   5. `plaid`: Plaid Personal Finance Category when `confidence_level` is `HIGH` or `VERY_HIGH`.
+   6. `llm`: Gemini, batched per unique unresolved `merchant_norm`, strict JSON `{category, confidence, reason}`, result written to `merchants` so it runs once per merchant forever. Low confidence lands in the review queue.
+6. **Reimbursements.** `lib/reimbursements/match.ts` links P2P inflows from a person to the purchase they pay back and writes `reimbursement_links` (see D13).
+   - Candidates: a non-transfer outflow of $5 or more, no smaller than the repayment, dated from 60 days before to 5 days after it (the purchase's `authorized_date` when known, so a repayment that lands before the purchase posts still matches).
+   - Score = 0.45 amount (equal share to the cent 1, full amount 0.8, share rounded to 50 cents 0.7, other partial 0.3) + 0.35 memo (names the merchant 1, fits the category 0.7, none 0.25, unrelated 0.15) + 0.20 date, minus 0.15 when the memo points at another category, plus 0.1 when 2+ people sent the same share.
+   - A link is auto-confirmed only when the memo names the merchant, the score is 0.75+, the runner-up purchase is 0.1 behind and the whole repayment applies. Everything else at 0.45+ is a suggestion on `/reimbursements`. Gift memos are skipped.
+   - Confirmed links are never recomputed. A repayment with a rejected link is left for manual linking. Suggestions are rebuilt on every run. One deposit can be linked to several purchases by hand (Venmo cash-outs).
+   - Only confirmed links change totals: `v_ledger.net_amount` is the expense plus its repayments, in the purchase's month and category, and a repayment's applied part is not income. `v_monthly_cash_flow` sums `net_amount`, signed, so merchant refunds reduce spending too.
+   - Owed money: `shared_expenses` holds what the owner expects back (a total or per-person shares) and write-offs. Without a row, expected = received. `person_aliases` merges a Venmo display name with a Zelle legal name.
+7. **Snapshot.** Every sync writes one `balance_snapshots` row per account per day. Net worth history is derived from snapshots, never recomputed from transactions.
+8. **Derive.** Analytics are SQL views and TypeScript functions over the core tables (no separate warehouse). Heavy ones (recurring detection, reward leak, TWR) are computed on request and memoized in `analytics_cache` keyed by `(kind, params_hash, max(updated_at) of inputs)`.
 
 ## 2. Data model (Postgres)
 
 See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 
 - `categories.id` is the Plaid PFC detailed code (`FOOD_AND_DRINK_RESTAURANT`) with `parent_id` = primary (`FOOD_AND_DRINK`). Each has `kind` (income / expense / transfer / investment), `bucket` (need / want / save / income / transfer) for 50/30/20, and a stable `color` from the Paul Tol muted palette assigned at the primary level.
-- `transactions.amount` is `numeric(14,2)`, signed as described. `is_transfer`, `is_excluded`, `superseded_by` gate what analytics see; the view `v_spend` applies all three.
+- `transactions.amount` is `numeric(14,2)`, signed as described. `is_transfer`, `is_excluded`, `superseded_by` gate what analytics see; the view `v_ledger` applies all three, and analytics sum its `net_amount` (amount net of confirmed reimbursements), not `amount`.
 - `accounts.kind` ∈ depository / credit / investment / loan / other; `accounts.card_id` links a credit account to its `cards` reward profile.
 - `cards.reward_program` is JSON interpreted by `lib/rewards/programs.ts` (fixed tiers, rotating quarters, auto-top-category, caps).
 - `plaid_items.access_token` is readable only by the service role (column-level `REVOKE` from `authenticated` and `anon`).
@@ -72,6 +82,7 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 |---|---|---|
 | `/` | Net-worth hero, KPI strip, review-queue button, 6-month cash-flow bars, upcoming recurring, narrative card | slice: hero + KPIs + recent |
 | `/transactions` | TanStack table, filters, inline category combobox, keyboard review | slice |
+| `/reimbursements` | Still owed per purchase and per person, review queue for suggested links, unlinked repayments with manual linking | done |
 | `/accounts` | Accounts by institution, balances, Link button, CSV upload | slice |
 | `/cash-flow` | Sankey, category trends, 50/30/20, savings rate | phase 2 |
 | `/recurring` | Subscriptions and bills, price creep, zombies | phase 2 |

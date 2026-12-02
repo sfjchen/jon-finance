@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".deps.nosync/**", // .next is a symlink into here
     "out/**",
     "build/**",
     "next-env.d.ts",

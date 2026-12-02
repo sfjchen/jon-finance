@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  LayoutDashboard, ArrowLeftRight, Waves, CreditCard, TrendingUp, Landmark, Repeat, FileText, Settings, Wallet, Moon, Sun, LogOut,
+  LayoutDashboard, ArrowLeftRight, Waves, CreditCard, HandCoins, TrendingUp, Landmark, Repeat, FileText, Settings, Wallet, Moon, Sun, LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 const NAV = [
   { href: "/", label: "Home", icon: LayoutDashboard },
   { href: "/transactions", label: "Transactions", icon: ArrowLeftRight },
+  { href: "/reimbursements", label: "Reimbursements", icon: HandCoins },
   { href: "/cash-flow", label: "Cash flow", icon: Waves },
   { href: "/recurring", label: "Recurring", icon: Repeat },
   { href: "/cards", label: "Cards", icon: CreditCard },

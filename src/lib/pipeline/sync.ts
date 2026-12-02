@@ -6,6 +6,7 @@ import type { AdminClient } from "@/lib/supabase/admin";
 import { normalizeMerchant } from "@/lib/pipeline/normalize";
 import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
+import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { isoDate } from "@/lib/format";
 import type { Tables, TablesInsert, Enums, Json } from "@/types/database";
 
@@ -20,6 +21,7 @@ export interface SyncResult {
   holdings: number;
   categorized: number;
   transfers: number;
+  reimbursements: number;
   error?: string;
 }
 
@@ -282,7 +284,7 @@ async function syncLiabilities(db: AdminClient, item: Item, accountMap: Map<stri
 /** Sync one Item end to end: accounts, transactions, investments, liabilities, transfers, categorization. */
 export async function syncItem(db: AdminClient, item: Item, trigger: "manual" | "cron" | "link" = "manual"): Promise<SyncResult> {
   const { data: run } = await db.from("sync_runs").insert({ plaid_item_id: item.id, trigger }).select("id").single();
-  const result: SyncResult = { item_id: item.item_id, institution: item.institution_name, added: 0, modified: 0, removed: 0, holdings: 0, categorized: 0, transfers: 0 };
+  const result: SyncResult = { item_id: item.item_id, institution: item.institution_name, added: 0, modified: 0, removed: 0, holdings: 0, categorized: 0, transfers: 0, reimbursements: 0 };
   try {
     const { data: acct } = await plaidClient().accountsGet({ access_token: item.access_token });
     const accountMap = await upsertAccounts(db, item, acct.accounts);
@@ -299,6 +301,9 @@ export async function syncItem(db: AdminClient, item: Item, trigger: "manual" | 
 
     const cat = await categorizePending(db);
     result.categorized = cat.categorized;
+
+    const rb = await detectReimbursements(db, since);
+    result.reimbursements = rb.suggested + rb.confirmed;
 
     await db.from("plaid_items").update({ last_synced_at: new Date().toISOString(), status: "active", error_code: null, error_message: null }).eq("id", item.id);
     if (run) await db.from("sync_runs").update({ finished_at: new Date().toISOString(), status: "ok", added: tx.added, modified: tx.modified, removed: tx.removed, categorized: cat.categorized }).eq("id", run.id);

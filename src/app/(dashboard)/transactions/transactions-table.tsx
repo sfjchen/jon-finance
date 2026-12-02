@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { longDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { saveShared } from "../reimbursements/actions";
 import { setTransactionCategory, toggleTransfer } from "./actions";
 
 export interface TxnRow {
@@ -175,6 +176,7 @@ function CategoryPicker({ row, category, categories, onChange, onToggleTransfer 
 }) {
   const [open, setOpen] = useState(false);
   const [applyAll, setApplyAll] = useState(true);
+  const [owed, setOwed] = useState("");
   const [pending, startTransition] = useTransition();
 
   const grouped = useMemo(() => {
@@ -237,6 +239,24 @@ function CategoryPicker({ row, category, categories, onChange, onToggleTransfer 
             <Label htmlFor={`transfer-${row.id}`} className="text-xs">Mark as transfer</Label>
             <Switch id={`transfer-${row.id}`} checked={row.is_transfer} onCheckedChange={(v) => { setOpen(false); startTransition(async () => { const res = await onToggleTransfer(v); if (!res.ok) toast.error(res.error ?? "Update failed"); }); }} />
           </div>
+          {row.amount < 0 && !row.is_transfer ? (
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                setOpen(false);
+                const total = /^\$?\d+(\.\d{1,2})?$/.test(owed.trim()) ? Number(owed.trim().replace("$", "")) : null;
+                startTransition(async () => {
+                  const res = await saveShared({ transactionId: row.id, expectedBack: total, shares: total === null ? owed : "", writtenOff: false });
+                  if (!res.ok) toast.error(res.error);
+                  else toast.success("Tracking what friends owe on Reimbursements");
+                });
+              }}
+            >
+              <Input value={owed} onChange={(e) => setOwed(e.target.value)} placeholder="Friends owe: 75, or Alex 25, Sam 50" aria-label="Friends owe you" className="h-7 text-xs" />
+              <Button type="submit" size="xs" variant="outline" disabled={!owed.trim()}>Save</Button>
+            </form>
+          ) : null}
         </div>
       </PopoverContent>
     </Popover>
