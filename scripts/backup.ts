@@ -5,6 +5,8 @@
  * The newest 30 files are kept. Only table names and row counts are printed. The file holds the owner's real
  * transactions, so it never leaves this Mac. `plaid_items.access_token` is stored sealed (AES-256-GCM, see
  * `src/lib/crypto.ts`), so the file holds no usable bank token without TOKEN_ENC_KEY, which it does not contain.
+ * Rows are read with offset paging and no snapshot, so a webhook sync during the run can shift a page; the counts
+ * that `--verify` prints show it, and the next day's file is whole again. Run it from the repo root.
  * Usage: npm run backup                (writes today's file)
  *        npm run backup -- --verify    (reopens the newest file and compares its row counts with the live tables)
  */
@@ -52,13 +54,6 @@ function tables(): Map<string, string[]> {
   return out;
 }
 
-/** Counts a live table's rows. */
-async function count(table: string): Promise<number> {
-  const { count: n, error } = await db.from(table).select("*", { count: "exact", head: true });
-  if (error) throw new Error(`${table}: ${error.message}`);
-  return n ?? 0;
-}
-
 /** Reopens the newest backup and compares each table's row count with the live table; exits 1 on a mismatch. */
 async function verify() {
   const newest = readdirSync(DIR).filter((n) => FILE_RE.test(n)).sort().at(-1);
@@ -66,7 +61,9 @@ async function verify() {
   const b = JSON.parse(gunzipSync(readFileSync(join(DIR, newest))).toString("utf8")) as Backup;
   let bad = 0;
   for (const name of tables().keys()) {
-    const file = b.tables[name]?.length, live = await count(name);
+    const { count: live, error } = await db.from(name).select("*", { count: "exact", head: true });
+    if (error) throw new Error(`${name}: ${error.message}`);
+    const file = b.tables[name]?.length;
     const same = file === live;
     if (!same) bad++;
     process.stdout.write(`${same ? "ok  " : "DIFF"} ${name} file ${file ?? "missing"} live ${live}\n`);

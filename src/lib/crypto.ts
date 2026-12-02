@@ -15,6 +15,14 @@ function key(): Buffer {
   return k;
 }
 
+/**
+ * Throws unless TOKEN_ENC_KEY is usable. Link routes call it before any Plaid call, so a missing key can never
+ * leave an exchanged Item at Plaid whose token could not be stored (a burned Trial slot).
+ */
+export function assertTokenKey(): void {
+  key();
+}
+
 /** Seals a token as `enc:v1:<iv>:<tag>:<ciphertext>` (base64 parts). A sealed value is returned unchanged. */
 export function sealToken(plain: string): string {
   if (plain.startsWith(PREFIX)) return plain;

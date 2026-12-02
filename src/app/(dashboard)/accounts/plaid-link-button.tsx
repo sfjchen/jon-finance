@@ -15,9 +15,9 @@ const OAUTH_KEY = "plaid-oauth";
  * own site (Chase, Wells Fargo, U.S. Bank) can send the whole tab away and back to /accounts with
  * `?oauth_state_id=`; Link then has to reopen with the same token, so the token is kept in
  * sessionStorage for that round trip and cleared when Link finishes or exits.
- * Plaid's bank list cannot be filtered, so picking a bank whose id is in `linked` closes Link before
- * its sign-in. A new bank's first sync runs on the server after the exchange, leaving the button free. After an
- * update-mode session, `/api/plaid/repair` sets the Item back to active and syncs it.
+ * Plaid's bank list cannot be filtered, so picking a bank whose id is in `linked` asks first whether this is
+ * another login at that bank, and closes Link before its sign-in if not. A new bank's first sync runs on the
+ * server after the exchange, leaving the button free. After an update-mode session, `/api/plaid/repair` sets the Item back to active and syncs it.
  */
 export function PlaidLinkButton(
   { itemId, label = "Link account", linked = [] }: { itemId?: string; label?: string; linked?: string[] },
@@ -72,8 +72,8 @@ export function PlaidLinkButton(
     onEvent: (name, meta) => {
       if (itemId || name !== "SELECT_INSTITUTION" || !meta.institution_id) return;
       if (!linked.includes(meta.institution_id)) return;
-      exitRef.current?.({ force: true });
-      toast.info(`${meta.institution_name ?? "That bank"} is already linked. Pick another one.`);
+      const bank = meta.institution_name ?? "That bank";
+      if (!window.confirm(`${bank} is already linked. Link another ${bank} login?`)) exitRef.current?.({ force: true });
     },
     onExit: (err) => {
       sessionStorage.removeItem(OAUTH_KEY);

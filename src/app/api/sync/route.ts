@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedRequest } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { syncAllItems } from "@/lib/pipeline/sync";
+import { syncAllItems, withPipelineLock } from "@/lib/pipeline/sync";
 import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { isoDate } from "@/lib/format";
@@ -16,8 +16,13 @@ async function run(req: Request, trigger: "manual" | "cron") {
   const results = await syncAllItems(db, trigger);
   // ?recategorize=1 re-runs rules/merchants/Plaid/LLM over everything except user edits (use after adding rules).
   // New categories change which purchases a repayment can match, so the matcher then rereads 2 years.
-  const recategorized = new URL(req.url).searchParams.get("recategorize") === "1" ? await categorizePending(db, { force: true }) : null;
-  if (recategorized) await detectReimbursements(db, isoDate(new Date(Date.now() - 730 * 86_400_000)));
+  // Both stages run under the pipeline lock, so a webhook sync cannot run them at the same time.
+  const recategorized = new URL(req.url).searchParams.get("recategorize") !== "1" ? null :
+    await withPipelineLock(db, async () => {
+      const cat = await categorizePending(db, { force: true });
+      await detectReimbursements(db, isoDate(new Date(Date.now() - 730 * 86_400_000)));
+      return cat;
+    });
   // Touch analytics_cache so Supabase sees activity even when there are no Items (keepalive).
   await db.from("analytics_cache").upsert({ key: "last_sync", payload: { at: new Date().toISOString(), results } as unknown as NonNullable<Json> });
   return NextResponse.json({ ok: true, results, recategorized });

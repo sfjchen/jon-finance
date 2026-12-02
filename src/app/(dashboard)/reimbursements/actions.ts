@@ -9,6 +9,8 @@ import { revalidatePath } from "next/cache";
 import { requireOwner } from "@/lib/auth";
 import { isoDate } from "@/lib/format";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
+import { withPipelineLock } from "@/lib/pipeline/sync";
+import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/types/database";
 
 type Result = { ok: true; note?: string } | { ok: false; error: string };
@@ -89,6 +91,9 @@ export async function renamePerson(input: { personKey: string; name: string }): 
 /** Re-runs the matcher over the last 120 days. */
 export async function rescan(): Promise<Result> {
   const { supabase } = await requireOwner();
-  const res = await detectReimbursements(supabase, isoDate(new Date(Date.now() - 120 * 86_400_000)));
+  // Takes turns with syncs, which run the same matcher; the lock row needs the service role.
+  const res = await withPipelineLock(createAdminClient(),
+    () => detectReimbursements(supabase, isoDate(new Date(Date.now() - 120 * 86_400_000))));
+  if (!res) return { ok: false, error: "A sync is running. Try again in a minute." };
   return done(res.error ? { message: res.error } : null, `${res.suggested} to review, ${res.confirmed} linked`);
 }

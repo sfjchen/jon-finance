@@ -64,7 +64,6 @@ Decisions made with Jon on 2026-10-04 after the research in `docs/research/`. Ea
 **Decision:** Sandbox rows are deleted before production Items are linked (`npm run purge:sandbox`), because sandbox access tokens fail against Plaid production and fake rows would mix into real totals. Link an institution through Plaid first, then import its CSV backfill into that Plaid account; overlap reconciliation now also runs after every sync, not only on import. Plaid Link resumes after a full-page bank OAuth redirect.
 **Types:** `src/types/database.ts` is generator output again (Supabase CLI 3.1.0 format). Newer CLIs type a not-null `jsonb` column as `NonNullable<Json>`, so writes to those columns cast to that.
 
-
 ## D16. Daily prices for performance (2026-12-02)
 **Decision:** Closes come from Yahoo Finance's keyless chart endpoint, ticker only, once a day, missing dates only. I store `close` (split-adjusted, not dividend-adjusted), since dividends already count through the transactions and `adjclose` would count them twice. A split inside the new dates refetches the full history. Plaid split rows rescale earlier share counts. The benchmark uses the same closes, so it is a price return and trails a total return by its dividend yield.
 **Rejected:** Stooq CSV (now serves a JavaScript bot check to servers), `adjclose` (double counts dividends).
