@@ -1,7 +1,8 @@
 /**
  * Pure net-worth math for the Net worth page: date helpers, balance changes over a history series, the
- * per-account breakdown, the cash / invested / owed split and emergency-fund months. No DB access and no
- * clock reads, so "today" is always passed in as a YYYY-MM-DD string.
+ * per-account breakdown, the cash / invested / owed split, emergency-fund months and the backward rebuild of
+ * cash-minus-card-debt history from posted transactions. No DB access and no clock reads, so "today" is always
+ * passed in as a YYYY-MM-DD string.
  */
 
 export interface NwPoint {
@@ -17,6 +18,25 @@ export interface NwAccount {
   institution_name: string;
   kind: "depository" | "credit" | "investment" | "loan" | "other";
   current_balance: number | null;
+}
+
+/** A history point; `real` is false for points rebuilt from transactions (cash and card debt only). */
+export interface HistPoint extends NwPoint {
+  real: boolean;
+}
+
+/** One posted ledger row of an account: signed raw amount, negative = money leaves the account. */
+export interface FlowRow {
+  posted_date: string;
+  amount: number;
+}
+
+/** An account's current balance, real snapshots and posted flows, as the rebuild reads them. */
+export interface RebuildAcct {
+  kind: NwAccount["kind"];
+  current_balance: number | null;
+  snaps: { as_of: string; current: number | null }[];
+  flows: FlowRow[];
 }
 
 export interface BreakdownRow {
@@ -118,4 +138,47 @@ export function essentialMonthly(rows: EssentialRow[], today: string): { avg: nu
 /** Returns months of essential spend that `cash` covers, or null when there is no essential spend to divide by. */
 export function emergencyMonths(cash: number, avgEssential: number): number | null {
   return avgEssential > 0 ? cash / avgEssential : null;
+}
+
+/**
+ * Rebuilds daily cash-minus-card-debt history before `before` (exclusive; pass the first real history date) by
+ * walking each depository, credit and loan account backward from its current balance on `today`. Investment and
+ * other accounts are skipped (no reliable daily flows). Sign rule: with `net` the sum of raw amounts posted on
+ * day D (negative = money leaves the account), a depository balance obeys bal[D-1] = bal[D] - net, while a credit
+ * or loan balance is the positive amount owed, so a purchase (negative amount) raises it and
+ * owed[D-1] = owed[D] + net. A real snapshot on a day replaces the running balance, so drift cannot accumulate.
+ * An account contributes from its earliest transaction date onward and nothing before it. Returns `assets` as
+ * cash, `liabilities` as owed, `net` as their difference, sampled weekly (ending on the last day) past 400 points.
+ */
+export function rebuildHistory(accts: RebuildAcct[], today: string, before: string): HistPoint[] {
+  const tot = new Map<string, { cash: number; owed: number }>();
+  let start = today;
+  for (const a of accts) {
+    if (a.kind !== "depository" && a.kind !== "credit" && a.kind !== "loan") continue;
+    if (a.current_balance === null || a.flows.length === 0) continue;
+    const debt = a.kind !== "depository";
+    const net = new Map<string, number>();
+    for (const f of a.flows) net.set(f.posted_date, (net.get(f.posted_date) ?? 0) + f.amount);
+    const snap = new Map<string, number>();
+    for (const s of a.snaps) if (s.current !== null) snap.set(s.as_of, Number(s.current));
+    const first = a.flows.reduce((m, f) => (f.posted_date < m ? f.posted_date : m), today);
+    if (first < start) start = first;
+    let bal = a.current_balance;
+    for (let d = today; d >= first; d = shiftDays(d, -1)) {
+      bal = snap.get(d) ?? bal;
+      const t = tot.get(d) ?? { cash: 0, owed: 0 };
+      if (debt) t.owed += bal;
+      else t.cash += bal;
+      tot.set(d, t);
+      bal += debt ? net.get(d) ?? 0 : -(net.get(d) ?? 0);
+    }
+  }
+  const days: HistPoint[] = [];
+  if (tot.size === 0) return days;
+  for (let d = start; d <= today && d < before; d = shiftDays(d, 1)) {
+    const t = tot.get(d) ?? { cash: 0, owed: 0 };
+    days.push({ as_of: d, assets: t.cash, liabilities: t.owed, net: t.cash - t.owed, real: false });
+  }
+  const step = days.length > 400 ? 7 : 1;
+  return days.filter((_, i) => (days.length - 1 - i) % step === 0);
 }

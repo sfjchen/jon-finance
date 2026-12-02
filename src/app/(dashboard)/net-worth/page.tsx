@@ -8,7 +8,8 @@ import { isoDate, money, moneyCompact, percentDelta } from "@/lib/format";
 import { pageAll } from "@/lib/pipeline/reimbursements";
 import { loadLedger } from "@/lib/analytics/ledger";
 import {
-  breakdown, buckets, changeSince, emergencyMonths, essentialMonthly, shiftDays, type NwPoint,
+  breakdown, buckets, changeSince, emergencyMonths, essentialMonthly, rebuildHistory, shiftDays, type HistPoint,
+  type NwPoint,
 } from "@/lib/analytics/net-worth";
 import { Delta } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
@@ -28,12 +29,18 @@ const KIND_LABELS = {
 export default async function NetWorthPage() {
   const { supabase } = await requireOwner();
   const today = isoDate();
-  const [accounts, hist] = await Promise.all([
+  const [accounts, hist, snaps, flows] = await Promise.all([
     supabase.from("accounts")
       .select("id, name, institution_name, kind, current_balance")
       .eq("is_active", true).eq("include_in_net_worth", true),
     pageAll((from, to) => supabase.from("v_net_worth_daily")
       .select("as_of, assets, liabilities, net_worth").order("as_of", { ascending: true }).range(from, to)),
+    pageAll((from, to) => supabase.from("balance_snapshots")
+      .select("account_id, as_of, current").order("as_of", { ascending: true }).order("id").range(from, to)),
+    pageAll((from, to) => supabase.from("transactions")
+      .select("account_id, posted_date, amount")
+      .eq("pending", false).is("superseded_by", null)
+      .order("posted_date", { ascending: true }).order("id").range(from, to)),
   ]);
   const accts = accounts.data ?? [];
   if (accts.length === 0) {
@@ -55,6 +62,19 @@ export default async function NetWorthPage() {
   const nw = accts.map((a) => ({
     ...a, current_balance: a.current_balance === null ? null : Number(a.current_balance),
   }));
+  const rebuilt = rebuildHistory(
+    nw.map((a) => ({
+      kind: a.kind, current_balance: a.current_balance,
+      snaps: snaps.filter((s) => s.account_id === a.id).map((s) => ({
+        as_of: String(s.as_of), current: s.current === null ? null : Number(s.current),
+      })),
+      flows: flows.filter((f) => f.account_id === a.id).map((f) => ({
+        posted_date: String(f.posted_date), amount: Number(f.amount),
+      })),
+    })),
+    today, series[0]?.as_of ?? shiftDays(today, 1),
+  );
+  const chartSeries: HistPoint[] = [...rebuilt, ...series.map((p) => ({ ...p, real: true }))];
   const rows = breakdown(nw);
   const b = buckets(nw);
   const d30 = changeSince(series, b.net, today, 30);
@@ -92,9 +112,11 @@ export default async function NetWorthPage() {
       <Card className="p-0 gap-0 shadow-none overflow-hidden">
         <div className="px-4 py-3 border-b border-border flex items-baseline justify-between gap-3">
           <h2 className="text-sm font-medium">History</h2>
-          <span className="text-xs text-muted-foreground">daily balances</span>
+          <span className="text-xs text-muted-foreground">
+            {rebuilt.length > 0 ? "dashed: cash and cards only, rebuilt from transactions" : "daily balances"}
+          </span>
         </div>
-        <NetWorthChart series={series} />
+        <NetWorthChart series={chartSeries} />
       </Card>
 
       <Card className="p-0 gap-0 shadow-none overflow-hidden">
