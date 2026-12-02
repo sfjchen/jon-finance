@@ -1,5 +1,6 @@
 import { requireOwner } from "@/lib/auth";
 import { longDate } from "@/lib/format";
+import { MODEL } from "@/lib/llm/gemini";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -21,7 +22,7 @@ export default async function SettingsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted-foreground">Signed in as {user.email} · Plaid {process.env.PLAID_ENV ?? "sandbox"} · Gemini {process.env.GEMINI_MODEL ?? "gemini-2.5-flash"} · {catCount ?? 0} categories</p>
+        <p className="text-sm text-muted-foreground">Signed in as {user.email} · Plaid {process.env.PLAID_ENV ?? "sandbox"} · Gemini {MODEL} · {catCount ?? 0} categories</p>
       </div>
 
       <Card className="p-0 shadow-none overflow-hidden">

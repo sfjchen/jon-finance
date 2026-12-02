@@ -19,7 +19,7 @@ Decisions made with Jon on 2026-10-04 after the research in `docs/research/`. Ea
 **Rationale:** Matches `jon-fun` conventions, one deploy, no laptop required for syncs.
 
 ## D4. LLM: Gemini, on demand only
-**Decision:** Gemini (`gemini-2.5-flash`, existing key from jon-fun) for transaction categorization of unresolved merchants and for on-demand narrative insights. **No scheduled narratives.**
+**Decision:** Gemini (`gemini-3.8-flash`, the `jon-fun` key in my Gemini Project 2) for transaction categorization of unresolved merchants and for on-demand narrative insights. **No scheduled narratives.**
 **Alternatives rejected:** Claude API (new account, new cost), local models (slow, needs Mac running).
 **Rationale:** $0 budget; Jon uses the app sparsely so narratives are generated when a page is opened, not on a timer. Categorization is rule-first with the LLM as fallback, cached per merchant.
 
