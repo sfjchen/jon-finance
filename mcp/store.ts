@@ -1,7 +1,7 @@
 /**
  * Data access for the MCP server. `Store` is the only way the tools touch the database, so its shape is the
  * whole read and write surface: reads select display-safe columns only (never `plaid_items`, tokens, Plaid ids
- * or full account numbers), and the 5 write methods can change only the app's own data - a transaction's
+ * or full account numbers), and the 6 write methods can change only the app's own data - a transaction's
  * category, review flag and transfer flag, reimbursement links, person aliases and stock notes. Nothing deletes
  * a row. `supabaseStore` backs it with the service-role client; the test backs it with fixture arrays.
  */
@@ -13,6 +13,7 @@ import type { NwPoint } from "@/lib/analytics/net-worth";
 import type { Closes, Note } from "@/lib/analytics/stock";
 import type { StatementIn } from "@/lib/analytics/rewards";
 import { loadLinks, pageAll } from "@/lib/load";
+import { clearTransfer } from "@/lib/pipeline/transfers";
 import type { MatchTxn } from "@/lib/reimbursements/match";
 import type { LinkRow, Share, SharedRow } from "@/lib/reimbursements/summary";
 
@@ -117,6 +118,8 @@ export interface Store {
   /** The `n` newest investment transactions of the accounts. */
   investmentTxns(accountIds: string[], n: number): Promise<InvTxn[]>;
   updateTxn(id: string, patch: TxnPatch): Promise<void>;
+  /** Clears the transfer mark from a row and the other leg of its pair (`clearTransfer`); returns the ids cleared. */
+  clearTransfer(id: string): Promise<string[]>;
   updateLink(id: string, patch: LinkPatch): Promise<void>;
   upsertLink(link: NewLink): Promise<void>;
   upsertAlias(personKey: string, displayName: string): Promise<void>;
@@ -144,7 +147,7 @@ function ok<T>(res: { data: T[] | null; error: { message: string } | null }): T[
   return res.data ?? [];
 }
 
-/** Builds the Store over a Supabase client. Writes go through the same 4 narrow methods the type allows. */
+/** Builds the Store over a Supabase client. Writes go through the same 6 narrow methods the type allows. */
 export function supabaseStore(db: Db): Store {
   const liveTxns = () => db.from("transactions").select(TXN_COLS)
     .eq("pending", false).eq("is_excluded", false).is("superseded_by", null);
@@ -220,6 +223,7 @@ export function supabaseStore(db: Db): Store {
     updateTxn: async (id, patch) => {
       ok(await db.from("transactions").update(patch).eq("id", id));
     },
+    clearTransfer: (id) => clearTransfer(db, id),
     updateLink: async (id, patch) => {
       ok(await db.from("reimbursement_links").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id));
     },

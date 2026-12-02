@@ -73,6 +73,8 @@ const links: LinkRow[] = [
   { id: "10000000-0000-4000-8000-000000000002", expense_id: TX.old.id, repayment_id: TX.payback.id, amount: 40,
     status: "rejected", source: "user", score: 0.5, reasons: [] },
 ];
+/** Transaction id to its transfer_group_id, the column TxnRow does not carry. */
+const groups = new Map<string, string>();
 const aliases = new Map<string, string>();
 const writes: string[] = [];
 
@@ -133,6 +135,15 @@ const store: Store = {
   updateTxn: async (id, patch) => {
     writes.push(`txn ${id}`);
     Object.assign(txns.find((t) => t.id === id)!, patch);
+  },
+  clearTransfer: async (id) => {
+    writes.push(`clear ${id}`);
+    const legs = txns.filter((t) => t.id === id || (groups.has(id) && groups.get(t.id) === groups.get(id)));
+    for (const t of legs) {
+      Object.assign(t, { is_transfer: false, category_source: "user", needs_review: true });
+      groups.delete(t.id);
+    }
+    return legs.map((t) => t.id);
   },
   updateLink: async (id, patch) => {
     writes.push(`link ${id}`);
@@ -407,6 +418,26 @@ async function main(): Promise<void> {
   assert.equal(jo.count, 1, "the person comes from the original description");
   assert.equal((jo.rows as Array<{ memo: string }>)[0]!.memo, "ski ••6789 deposit");
   assert.doesNotMatch(JSON.stringify(jo), /123456789/);
+
+  // Clearing a paired transfer, forced, clears both legs and files them as the owner's, so pairing skips them.
+  const leg = txn(card, "2026-11-06", 15, "PAYMENT THANK YOU", { is_transfer: true, category_source: "transfer" });
+  txns.push(leg);
+  groups.set(TX.ref.id, "g1").set(leg.id, "g1");
+  const clear = { ...move, is_transfer: false, reason: "not a transfer", force: true };
+  assert.equal((await call("mark_transfer", { ...clear, dry_run: true })).changed, 1);
+  assert.equal(leg.is_transfer, true, "a dry run clears nothing");
+  const cleared = await call("mark_transfer", clear);
+  const [out] = cleared.results as Array<{ status: string; after: Record<string, unknown> }>;
+  assert.equal(out!.status, "updated");
+  assert.deepEqual(new Set(out!.after.cleared as string[]), new Set([TX.ref.id, leg.id]));
+  for (const t of [TX.ref, leg]) {
+    assert.equal(t.is_transfer, false);
+    assert.equal(t.category_source, "user", "pairing skips the owner's rows");
+    assert.equal(t.needs_review, true);
+    assert.ok(!groups.has(t.id), "the group is cleared");
+  }
+  assert.match(auditLines().at(-1)!, new RegExp(`"cleared":\\[.*${leg.id}`));
+  assert.equal((await call("mark_transfer", clear)).changed, 0);
 
   await client.close();
   rmSync(dir, { recursive: true, force: true });

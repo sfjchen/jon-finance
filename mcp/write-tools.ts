@@ -11,6 +11,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { categoryById } from "@/lib/categories";
+import { CLEARED } from "@/lib/pipeline/transfers";
 import { personKey } from "@/lib/reimbursements/match";
 import { guarded, reply, type Ctx } from "./shared";
 import type { TxnPatch } from "./store";
@@ -112,9 +113,9 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
   server.registerTool("mark_transfer", {
     title: "Mark or unmark a transfer",
     description: "Marks a transaction as a move between the owner's own accounts (left out of income and spending) " +
-      "or clears that mark. Mark both legs of a transfer. Clearing keeps the category and sends the row back " +
-      "to categorization and the review queue. Rows the owner categorized, and clearing any existing transfer " +
-      "(the owner's or the pipeline's), need `force`.",
+      "or clears that mark. Mark both legs of a transfer. Clearing also clears the other leg of its pair, keeps " +
+      "the category, records both as the owner's (never paired again) and sends them to the review queue. " +
+      "Rows the owner categorized, and clearing any existing transfer (the owner's or the pipeline's), need `force`.",
     inputSchema: {
       id: z.string().uuid(),
       is_transfer: z.boolean(),
@@ -131,14 +132,16 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
       return result(dry_run, [{ id, status: "skipped", why: "the owner or the pipeline decided this; pass force",
         before }]);
     }
-    // A cleared transfer goes back to 'none', which the next sync categorizes, and waits in the review queue.
-    const after: TxnPatch = is_transfer ?
-        { is_transfer: true, category_source: "transfer", needs_review: false } :
-        { is_transfer: false, category_source: "none", needs_review: true };
+    // A cleared transfer clears the other leg too and becomes the owner's (pairing skips it), keeping its category,
+    // and waits in the review queue. The ids cleared join `after` before the audit line is written.
+    const mark: TxnPatch = { is_transfer: true, category_source: "transfer", needs_review: false };
+    const after: Values = { ...before, ...(is_transfer ? mark : CLEARED) };
     const unchanged = t.is_transfer === is_transfer;
     return result(dry_run, [unchanged ? { id, status: "unchanged", before } :
-      await apply("mark_transfer", id, before, { ...before, ...after }, reason, dry_run,
-        () => store.updateTxn(id, after))]);
+      await apply("mark_transfer", id, before, after, reason, dry_run, async () => {
+        if (is_transfer) await store.updateTxn(id, mark);
+        else after.cleared = await store.clearTransfer(id);
+      })]);
   }));
 
   server.registerTool("review_link", {

@@ -1,10 +1,12 @@
 /**
- * Internal-transfer pairing tests on synthetic rows: a real transfer pairs, coincidences do not, and a row the
- * owner already sorted is never paired again, even with an unrelated deposit of the same amount.
+ * Internal-transfer tests on synthetic rows: a real transfer pairs, coincidences do not, and a row the owner already
+ * sorted is never paired again, even with an unrelated deposit of the same amount. On a fake client, the sync never
+ * writes half a pair when the owner edits a leg mid-run, and the owner's unmark clears both legs for good.
  * Usage: npx tsx scripts/test-transfers.ts
  */
 import assert from "node:assert/strict";
 import { pairTransfers, type TransferTxn } from "../src/lib/analytics/transfers";
+import { clearTransfer, detectTransfers } from "../src/lib/pipeline/transfers";
 
 let seq = 0;
 
@@ -53,4 +55,76 @@ assert.deepEqual(pairTransfers([grouped, deposit]), []);
 const far = row("sav", "2026-11-06", 500, "TRANSFER"), near = row("sav", "2026-11-02", 500, "TRANSFER");
 assert.deepEqual(pairTransfers([out, far, near]), [[out.id, near.id]]);
 
-console.log("transfers: all checks passed");
+type Db = Parameters<typeof detectTransfers>[0];
+type Row = Record<string, unknown>;
+
+/**
+ * Fakes the Supabase client over `rows`: filters narrow the rows, `update` patches them when awaited, and the
+ * answer is the matching rows as PostgREST returns them. `race` runs once, right before the first write.
+ */
+function fakeDb(rows: Row[], race?: () => void): Db {
+  return {
+    from: () => {
+      const preds: Array<(r: Row) => boolean> = [];
+      let patch: Row | null = null, single = false;
+      const q: Record<string, unknown> = {
+        select: () => q, order: () => q,
+        update: (p: Row) => { patch = p; return q; },
+        maybeSingle: () => { single = true; return q; },
+        eq: (k: string, v: unknown) => { preds.push((r) => r[k] === v); return q; },
+        neq: (k: string, v: unknown) => { preds.push((r) => r[k] !== v); return q; },
+        is: (k: string, v: unknown) => { preds.push((r) => r[k] === v); return q; },
+        in: (k: string, vs: unknown[]) => { preds.push((r) => vs.includes(r[k])); return q; },
+        gte: (k: string, v: string) => { preds.push((r) => String(r[k]) >= v); return q; },
+        then: (done: (v: unknown) => void) => {
+          if (patch && race) { race(); race = undefined; }
+          const hit = rows.filter((r) => preds.every((p) => p(r)));
+          for (const r of hit) Object.assign(r, patch ?? {});
+          done({ error: null, data: single ? hit[0] ?? null : hit.map((r) => ({ ...r })) });
+        },
+      };
+      return q;
+    },
+  } as unknown as Db;
+}
+
+/** Builds a stored row: `row`'s fields plus the columns the sync filters on and writes. */
+function stored(t: TransferTxn): Row {
+  return { ...t, superseded_by: null, pending: false, is_transfer: false, needs_review: true };
+}
+
+/** Runs the checks on the fake client in order. */
+async function main(): Promise<void> {
+  // The sync pairs both legs under 1 group.
+  const pair = [out, into].map(stored);
+  assert.deepEqual(await detectTransfers(fakeDb(pair), "2026-11-01"), { paired: 1 });
+  assert.ok(pair.every((r) => r.is_transfer && r.category_source === "transfer"));
+  assert.equal(pair[0]!.transfer_group_id, pair[1]!.transfer_group_id);
+
+  // The owner files leg 2 while the sync runs: leg 1 is put back as it was, not left a transfer on its own.
+  const raced = [out, into].map(stored);
+  const res = await detectTransfers(fakeDb(raced, () => { raced[1]!.category_source = "user"; }), "2026-11-01");
+  assert.deepEqual(res, { paired: 0 });
+  assert.deepEqual(raced.map((r) => [r.is_transfer, r.transfer_group_id, r.category_source, r.needs_review]),
+    [[false, null, "none", true], [false, null, "user", true]], "no half-written pair");
+
+  // The owner unmarks 1 leg: both clear, become the owner's, and the next sync leaves them apart.
+  assert.deepEqual(new Set(await clearTransfer(fakeDb(pair), String(pair[0]!.id))), new Set([out.id, into.id]));
+  assert.ok(pair.every((r) => !r.is_transfer && r.transfer_group_id === null && r.category_source === "user" &&
+    r.needs_review));
+  assert.deepEqual(await detectTransfers(fakeDb(pair), "2026-11-01"), { paired: 0 });
+
+  // A row marked by hand (no group) clears alone, and a missing row clears nothing.
+  const lone = [stored(far), stored(near)];
+  Object.assign(lone[0]!, { is_transfer: true, category_source: "transfer" });
+  assert.deepEqual(await clearTransfer(fakeDb(lone), far.id), [far.id]);
+  assert.equal(lone[1]!.category_source, "none");
+  assert.deepEqual(await clearTransfer(fakeDb(lone), "missing"), []);
+
+  console.log("transfers: all checks passed");
+}
+
+main().catch((e: unknown) => {
+  console.error(e);
+  process.exit(1);
+});

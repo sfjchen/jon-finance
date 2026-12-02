@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireOwner } from "@/lib/auth";
 import { displayNameFromNorm } from "@/lib/pipeline/normalize";
+import { clearTransfer } from "@/lib/pipeline/transfers";
 
 /**
  * Owner sets a category on one transaction. With applyToMerchant, the merchant is locked to that
@@ -44,13 +45,25 @@ export async function setTransactionCategory(input: { transactionId: string; cat
   return { ok: true as const, merchantUpdated };
 }
 
+/**
+ * Owner marks one transaction as a transfer, or clears the mark from it and the other leg of its pair
+ * (`clearTransfer`), which files both as the owner's decision so the next sync does not pair them again.
+ */
 export async function toggleTransfer(input: { transactionId: string; isTransfer: boolean }) {
   const { supabase } = await requireOwner();
-  const { error } = await supabase
-    .from("transactions")
-    .update({ is_transfer: input.isTransfer, category_source: input.isTransfer ? "transfer" : "user", needs_review: false })
-    .eq("id", input.transactionId);
-  if (error) return { ok: false as const, error: error.message };
+  if (input.isTransfer) {
+    const { error } = await supabase
+      .from("transactions")
+      .update({ is_transfer: true, category_source: "transfer", needs_review: false })
+      .eq("id", input.transactionId);
+    if (error) return { ok: false as const, error: error.message };
+  } else {
+    try {
+      await clearTransfer(supabase, input.transactionId);
+    } catch (e) {
+      return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
   revalidatePath("/transactions");
   revalidatePath("/");
   return { ok: true as const };
