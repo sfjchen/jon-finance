@@ -29,6 +29,9 @@ function pct(r: number): string {
   return `${Number((r * 100).toFixed(2))}%`;
 }
 
+/** Keeps the matrix's category column in view while its card columns scroll sideways. */
+const STICKY = "sticky left-0 z-10 bg-card";
+
 /** Loads credit accounts, statements, reward cards and 90 days of ledger rows, then renders the page. */
 export default async function CardsPage() {
   const { supabase } = await requireOwner();
@@ -41,7 +44,8 @@ export default async function CardsPage() {
     pageAll((from, to) => supabase.from("credit_statements")
       .select(`account_id, as_of, last_statement_balance, last_statement_issue_date, next_payment_due_date,
         minimum_payment_amount, last_payment_amount, last_payment_date, is_overdue`)
-      .order("as_of", { ascending: false }).range(from, to)),
+      // Snapshots are daily; the last 45 days always hold each card's latest without reading years of history.
+      .gte("as_of", shiftDays(today, -45)).order("as_of", { ascending: false }).range(from, to)),
     loadLedger(supabase, shiftDays(today, -WINDOW_DAYS)),
   ]);
   const accts = accounts.data ?? [];
@@ -170,7 +174,7 @@ export default async function CardsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Category</TableHead>
+                <TableHead className={STICKY}>Category</TableHead>
                 <TableHead className="text-right">Spent</TableHead>
                 {cards.map((c) => <TableHead key={c.id} className="text-right">{c.name}</TableHead>)}
               </TableRow>
@@ -178,7 +182,7 @@ export default async function CardsPage() {
             <TableBody>
               {matrix.map((r) => (
                 <TableRow key={r.key}>
-                  <TableCell className="font-medium">{r.label}</TableCell>
+                  <TableCell className={`${STICKY} font-medium`}>{r.label}</TableCell>
                   <TableCell className="text-right tabular-nums text-muted-foreground">{money(r.spend)}</TableCell>
                   {cards.map((c) => (
                     <TableCell
