@@ -8,7 +8,10 @@ import assert from "node:assert/strict";
 import {
   allocation, buildPositions, concentrated, isRoth, latestHoldings, totals, type HoldIn, type SecIn,
 } from "../src/lib/analytics/investments";
-import { breakdown, buckets, changeSince, emergencyMonths, essentialMonthly } from "../src/lib/analytics/net-worth";
+import {
+  breakdown, buckets, changeSince, daysBetween, emergencyMonths, essentialMonthly, rebuildHistory, shiftDays,
+  type RebuildAcct,
+} from "../src/lib/analytics/net-worth";
 import {
   buildRanks, cardStatus, keysFor, parseProgram, rateOf, rewardLeak, toPurchases, whichCard, type Purchase,
   type RewardCard,
@@ -192,5 +195,53 @@ assert.deepEqual(
   "falls back to security type when asset_class is empty");
 assert.deepEqual(concentrated(pos).map((p) => p.ticker), ["VTI", "NVDA"], "cash is never flagged");
 assert.deepEqual(concentrated(pos, 0.4).map((p) => p.ticker), ["VTI"]);
+
+// Rebuilt history: checking, a card, a snapshot reset and an account that starts later.
+const fl = (d: string, amount: number) => ({ posted_date: d, amount });
+const chk: RebuildAcct = {
+  kind: "depository", current_balance: 1000, snaps: [], flows: [fl("2026-12-01", -200), fl("2026-11-30", 500),
+    fl("2026-11-28", -100)],
+};
+const cc: RebuildAcct = {
+  kind: "credit", current_balance: 300, snaps: [], flows: [fl("2026-12-01", -50), fl("2026-11-30", 100),
+    fl("2026-11-29", -150)],
+};
+const at = (h: ReturnType<typeof rebuildHistory>, d: string) => h.find((p) => p.as_of === d);
+const h1 = rebuildHistory([chk], "2026-12-02", "2026-12-03");
+assert.deepEqual(h1.map((p) => p.as_of)[0], "2026-11-28", "starts at the earliest transaction");
+assert.deepEqual(h1.map((p) => p.assets), [700, 700, 1200, 1000, 1000], "checking walks back: bal - net");
+assert.ok(h1.every((p) => !p.real && p.liabilities === 0 && p.net === p.assets));
+const h2 = rebuildHistory([chk, cc], "2026-12-02", "2026-12-03");
+assert.deepEqual(h2.map((p) => p.liabilities), [0, 350, 250, 300, 300],
+  "card owed walks back: owed + net (purchase raises it); nothing before its first transaction");
+assert.equal(at(h2, "2026-11-30")?.net, 1200 - 250, "net = cash - owed");
+assert.equal(at(h2, "2026-11-29")?.net, 700 - 350);
+assert.equal(at(h2, "2026-11-28")?.net, 700, "card contributes nothing before its first transaction");
+assert.equal(
+  rebuildHistory([chk, cc], "2026-12-02", "2026-12-01").at(-1)?.as_of, "2026-11-30", "stops before `before`",
+);
+// A real snapshot resets the running balance, so earlier days start from it.
+const drift: RebuildAcct = {
+  kind: "depository", current_balance: 500, snaps: [{ as_of: "2026-11-30", current: 450 }],
+  flows: [fl("2026-12-01", -50), fl("2026-11-30", -20), fl("2026-11-29", 10)],
+};
+const h3 = rebuildHistory([drift], "2026-12-02", "2026-12-03");
+assert.deepEqual(h3.map((p) => p.assets), [470, 450, 500, 500], "snapshot 450 replaces the walked 550");
+// Account that starts later joins when its first transaction posts.
+const late: RebuildAcct = { kind: "depository", current_balance: 80, snaps: [], flows: [fl("2026-12-01", -20)] };
+const h4 = rebuildHistory([chk, late], "2026-12-02", "2026-12-03");
+assert.equal(at(h4, "2026-11-30")?.assets, 1200, "late account absent before its first transaction");
+assert.equal(at(h4, "2026-12-01")?.assets, 1080);
+// Investment and other accounts are not rebuilt; empty input gives no points.
+const inv: RebuildAcct = { kind: "investment", current_balance: 9_000, snaps: [], flows: [fl("2026-11-01", 5)] };
+assert.deepEqual(rebuildHistory([inv], "2026-12-02", "2026-12-03"), []);
+assert.deepEqual(rebuildHistory([], "2026-12-02", "2026-12-03"), []);
+// Long histories sample weekly and still end on the last day.
+const long: RebuildAcct = {
+  kind: "depository", current_balance: 100, snaps: [], flows: [fl(shiftDays("2026-12-02", -500), 1)],
+};
+const h5 = rebuildHistory([long], "2026-12-02", "2026-12-03");
+assert.ok(h5.length < 100 && h5.at(-1)?.as_of === "2026-12-02", "weekly sampling keeps the last day");
+assert.equal(daysBetween(h5[0]!.as_of, h5[1]!.as_of), 7, "7-day step");
 
 process.stdout.write("test-wealth: all passed\n");
