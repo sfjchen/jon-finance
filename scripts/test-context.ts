@@ -1,0 +1,180 @@
+/**
+ * Context-signal tests on synthetic rows: memo cleanup, fuzzy merchant names, events, group paybacks, payments
+ * sent to other people, washes in either order, learning thresholds, calibration from the owner's decisions,
+ * and the review model the page shows. Every signal has a case that must match and one that must not.
+ * Usage: npx tsx scripts/test-context.ts
+ */
+import assert from "node:assert/strict";
+import { buildContext, buildEvents, personStats, trusted } from "../src/lib/reimbursements/context";
+import {
+  calibrateCategories, calibrateLinks, fileGuess, guessP2P, learnP2P, linkKind, matchReimbursements, type ExistingLink,
+} from "../src/lib/reimbursements/match";
+import { cleanMemo, memoHit, namesMerchant, p2pOf, tokens, type MatchTxn } from "../src/lib/reimbursements/p2p";
+import { buildReview } from "../src/lib/reimbursements/review";
+import { summarize } from "../src/lib/reimbursements/summary";
+
+let seq = 0;
+
+/** Builds a Venmo payment between the owner and `person` (amount < 0 means the owner paid). */
+function venmo(person: string, memo: string, amount: number, date: string, over: Partial<MatchTxn> = {}): MatchTxn {
+  return {
+    id: `v${++seq}`, institution: "Venmo", account_kind: "depository", posted_date: date, authorized_date: null, amount,
+    raw_description: `${person} "${memo}"`, merchant_raw: person, merchant_norm: person.toUpperCase(),
+    category_id: amount > 0 ? "TRANSFER_IN_OTHER_TRANSFER_IN" : null, category_source: "none", needs_review: amount < 0,
+    plaid_pfc_primary: amount > 0 ? "TRANSFER_IN" : "TRANSFER_OUT", is_transfer: false, raw: null, ...over,
+  };
+}
+
+/** Builds a card purchase. */
+function card(merchant: string, amount: number, date: string, category: string): MatchTxn {
+  return {
+    id: `c${++seq}`, institution: "Chase", account_kind: "credit", posted_date: date, authorized_date: date,
+    amount: -amount, raw_description: merchant, merchant_raw: merchant, merchant_norm: merchant.toUpperCase(),
+    category_id: category, category_source: "plaid", plaid_pfc_primary: null, is_transfer: false, raw: null,
+  };
+}
+
+// ---- Memo reading -------------------------------------------------------------------------------------
+assert.equal(cleanMemo(":pumpkin_spice_latte:").trim(), "pumpkin spice latte");
+assert.equal(memoHit(":pumpkin_spice_latte:")?.category, "FOOD_AND_DRINK", "emoji codes split on underscores");
+assert.equal(memoHit("both of ur dinners")?.category, "FOOD_AND_DRINK", "a plural reads as its singular");
+assert.equal(memoHit("dinnerrrr")?.word, "dinner", "stretched letters squeeze");
+assert.equal(memoHit("airbnb w alin 🏠")?.category, "TRAVEL", "a word beats an emoji");
+assert.equal(memoHit("🏠")?.category, "RENT_AND_UTILITIES");
+assert.equal(memoHit("sucker"), null);
+assert.ok(!tokens("thx bro lol").size, "filler words carry nothing");
+
+// ---- Fuzzy merchant names -----------------------------------------------------------------------------
+assert.equal(namesMerchant(tokens("zhangliang!!"), "ZHANGLIANG MALATANG"), "zhangliang");
+assert.equal(namesMerchant(tokens("traderjoes run"), "TRADER JOES"), "traderjoes", "words run together");
+assert.equal(namesMerchant(tokens("chipotel"), "CHIPOTLE MEXICAN GRILL"), "chipotel", "a typo of 8+ letters");
+assert.equal(namesMerchant(tokens("chippers"), "CHIPOTLE"), null, "a different word stays different");
+assert.equal(namesMerchant(tokens("bar"), "BARCELONA CAFE"), null, "short words need an exact match");
+assert.equal(namesMerchant(tokens("pizza 2"), "PIZZA MY HEART"), "pizza");
+
+// ---- Events -------------------------------------------------------------------------------------------
+const ski1 = venmo("Ann Lee", "tahoe lift", -80, "2026-01-10");
+const ski2 = venmo("Bo Park", "tahoe gas", -20, "2026-01-11");
+const later = venmo("Cy Wu", "tahoe again", -30, "2026-01-25");
+const quiet = venmo("Bo Park", "", -15, "2026-01-12");
+const ev = buildEvents([ski1, ski2, later, quiet]);
+assert.equal(ev.get(ski1.id)?.id, ev.get(ski2.id)?.id, "a shared memo word within 3 days joins an event");
+assert.equal(ev.get(quiet.id)?.id, ev.get(ski2.id)?.id, "the same person within 3 days joins it too");
+assert.equal(ev.get(later.id), undefined, "the same word 2 weeks later is another outing");
+const chain = [0, 2, 4, 6].map((d) => venmo("Di Fox", "", -10, `2026-02-0${1 + d}`));
+const chained = buildEvents(chain);
+assert.notEqual(chained.get(chain[0]!.id)?.id, chained.get(chain[3]!.id)?.id, "an event never spans more than 3 days");
+
+// A $120 dinner paid back by 2 people with food memos (unequal shares) anchors an event.
+const nopa = card("NOPA", 120, "2026-03-01", "FOOD_AND_DRINK_RESTAURANT");
+const g1 = venmo("Ann Lee", "dinner!", 45, "2026-03-02");
+const g2 = venmo("Bo Park", "food 🍜", 35, "2026-03-03");
+const groupEv = buildEvents([nopa, g1, g2]);
+assert.equal(groupEv.get(g1.id)?.anchor, nopa.id);
+assert.ok(groupEv.get(g1.id)!.why.some((w) => /2 people paid within 4d of NOPA/.test(w)));
+for (const [name, rows] of [
+  ["no memo", [nopa, venmo("Ann Lee", "", 40, "2026-03-02"), venmo("Bo Park", "", 35, "2026-03-03")]],
+  ["memo of another category",
+    [nopa, venmo("Ann Lee", "uber", 40, "2026-03-02"), venmo("Bo Park", "lyft", 35, "2026-03-03")]],
+  ["more than the purchase",
+    [nopa, venmo("Ann Lee", "dinner", 70, "2026-03-02"), venmo("Bo Park", "dinner", 60, "2026-03-03")]],
+  ["1 person", [nopa, venmo("Ann Lee", "dinner", 40, "2026-03-02"), venmo("Ann Lee", "dinner pt 2", 35, "2026-03-03")]],
+] as const) {
+  assert.equal(buildEvents([...rows]).get(rows[1].id)?.anchor ?? null, null, `no group anchor: ${name}`);
+}
+
+// ---- Category guesses from context --------------------------------------------------------------------
+const ctx = buildContext([ski1, ski2, later, quiet]);
+const guess = guessP2P(p2pOf(quiet)!, learnP2P([]), quiet, ctx);
+assert.equal(guess?.category, "TRAVEL", "an outflow with no memo takes its outing's category");
+assert.equal(guess?.kind, "event");
+assert.equal(fileGuess(guess!, new Map()), false, "an event guess is a suggestion until the owner trusts it");
+assert.equal(fileGuess(guess!, new Map([["event", { yes: 10, no: 0 }]])), true, "10 kept event guesses file the next");
+assert.equal(fileGuess(guess!, new Map([["event", { yes: 8, no: 2 }]])), false);
+assert.equal(guessP2P(p2pOf(later)!, learnP2P([]), later, ctx)?.kind, "memo keyword", "the memo outranks an event");
+const memoKw = guessP2P(p2pOf(ski1)!, learnP2P([]))!;
+assert.equal(fileGuess(memoKw, new Map([["memo keyword", { yes: 7, no: 3 }]])), false, "70% kept stops auto-filing");
+assert.equal(fileGuess(memoKw, new Map([["memo keyword", { yes: 3, no: 0 }]])), true, "under 10 decisions: fixed 0.6");
+
+// One owner decision on a memo word suggests; 2 decisions file.
+const sorted = (memo: string, d: string) =>
+  venmo("Eve Ng", memo, -12, d,
+    { category_id: "FOOD_AND_DRINK_RESTAURANT", category_source: "user", needs_review: false });
+const next = venmo("Fay Oh", "stola time", -9, "2026-04-20");
+const once = guessP2P(p2pOf(next)!, learnP2P([sorted("stola", "2026-04-01")]))!;
+assert.equal(once.confidence, 0.55);
+assert.equal(fileGuess(once, new Map()), false, "1 decision never files other payments");
+const twice = guessP2P(p2pOf(next)!, learnP2P([sorted("stola", "2026-04-01"), sorted("stola again", "2026-04-08")]))!;
+assert.equal(twice.confidence, 0.65);
+assert.equal(fileGuess(twice, new Map()), true);
+assert.equal(twice.evidence.length, 2, "the decisions it learned from are the evidence");
+
+// Calibration of categories: each owner-categorized payment is re-guessed without its own lesson.
+const decided = [
+  venmo("Gil Ro", "pizza", -10, "2026-05-01", { category_id: "FOOD_AND_DRINK", category_source: "user" }),
+  venmo("Gil Ro", "sushi", -10, "2026-05-09", { category_id: "ENTERTAINMENT", category_source: "user" }),
+];
+assert.deepEqual(calibrateCategories(decided).get("memo keyword"), { yes: 1, no: 1 });
+
+// ---- Links: payments sent to others, washes, group bonus ----------------------------------------------
+const toX = venmo("Hal Ito", "concert", -60, "2026-06-01");
+const fromY = venmo("Ida Ku", "", 30, "2026-06-03");
+assert.ok(!matchReimbursements([toX, fromY], []).length, "a payment I sent to X is not what Y pays me back for");
+const fromY2 = venmo("Ida Ku", "concert tix", 30, "2026-06-03");
+assert.ok(matchReimbursements([toX, fromY2], []).length, "unless both memos name the same thing");
+
+const gotFirst = venmo("Jo Le", "oops", 45, "2026-07-01"), sentBack = venmo("Jo Le", "returning", -45, "2026-07-04");
+const wash = matchReimbursements([gotFirst, sentBack], []);
+assert.deepEqual(wash.map((l) => [l.expense_id, l.status]), [[sentBack.id, "confirmed"]], "a wash in either order");
+assert.ok(!matchReimbursements([gotFirst, { ...sentBack, posted_date: "2026-07-12" }], []).length,
+  "11 days apart is not a wash");
+
+const group = matchReimbursements([nopa, g1, g2], [], undefined, "", buildContext([nopa, g1, g2]));
+assert.ok(group.every((l) => l.expense_id === nopa.id && l.reasons.includes("several people paid right after")));
+assert.ok(group.every((l) => l.status === "suggested"), "a group alone never auto-confirms");
+
+// ---- Links: calibration from the owner's decisions ---------------------------------------------------
+const share = (i: number, status: "confirmed" | "rejected"): ExistingLink => ({
+  expense_id: `e${i}`, repayment_id: `r${i}`, amount: 10, status, source: "user",
+  reasons: ["clean 1/3 share", "memo fits category", "2d after"],
+});
+assert.equal(linkKind(share(0, "confirmed").reasons!), "memo fits category");
+const tenYes = Array.from({ length: 10 }, (_, i) => share(i, "confirmed"));
+assert.deepEqual(calibrateLinks(tenYes).get("memo fits category"), { yes: 10, no: 0 });
+assert.equal(trusted(calibrateLinks(tenYes).get("memo fits category"), false), true);
+assert.equal(trusted(calibrateLinks(tenYes.slice(1)).get("memo fits category"), false), false, "9 is not enough");
+const lunch = card("SWEETGREEN", 36, "2026-08-01", "FOOD_AND_DRINK_RESTAURANT");
+const third = venmo("Kim Lo", "lunch", 12, "2026-08-02");
+assert.equal(matchReimbursements([lunch, third], [])[0]?.status, "suggested",
+  "fixed rule: a category fit is not proof");
+assert.equal(matchReimbursements([lunch, third], tenYes)[0]?.status, "confirmed", "10 kept fits make it proof");
+const named = venmo("Kim Lo", "sweetgreen", 12, "2026-08-02");
+const mixed = [...Array.from({ length: 7 }, (_, i) => ({ ...share(i, "confirmed"), reasons: ["memo names merchant"] })),
+  ...Array.from({ length: 3 }, (_, i) => ({ ...share(i + 7, "rejected"), reasons: ["memo names merchant"] }))];
+assert.equal(matchReimbursements([lunch, named], [])[0]?.status, "confirmed");
+assert.equal(matchReimbursements([lunch, named], mixed)[0]?.status, "suggested", "70% kept stops auto-confirming");
+
+// ---- People and the review model ----------------------------------------------------------------------
+const stats = personStats([venmo("Lu Ma", "", 10, "2026-09-01"), venmo("Lu Ma", "", 10, "2026-09-02"),
+  venmo("Lu Ma", "", -5, "2026-09-03")]);
+assert.equal([...stats.values()][0]!.lean, "pays you");
+
+const rows = [lunch, third, sentBack, gotFirst, quiet, ski1, ski2,
+  venmo("Mo Na", "speaker", -20, "2026-09-05", { category_id: "GENERAL_MERCHANDISE", category_source: "user" })];
+const links = matchReimbursements(rows, []).map((l, i) => ({ ...l, id: `L${i}`, source: "auto" as const }));
+const s = summarize(rows, links, []);
+const model = buildReview(rows, links, s, (raw) => raw ?? "Unknown");
+const pay = (id: string) => model.payments.find((p) => p.id === id);
+assert.equal(pay(sentBack.id), undefined, "a payment a wash link offsets has nothing to sort");
+assert.equal(model.payments.some((p) => p.memo === "speaker"), false, "the owner's own decisions are done");
+assert.match(pay(quiet.id)!.chips[0]!, /^same outing:/);
+assert.ok(pay(quiet.id)!.evidence.length >= 1, "the outing's other rows are the evidence");
+assert.equal(pay(ski1.id)!.suggestion?.filed, true);
+const suggestedLink = model.links.find((l) => l.repaymentId === third.id)!;
+assert.ok(suggestedLink.chips.includes("exact 1/3 of $36.00"), suggestedLink.chips.join(" | "));
+assert.ok(suggestedLink.chips.some((c) => /^memo "lunch" fits Food and drink$/i.test(c)),
+  suggestedLink.chips.join(" | "));
+assert.ok(model.links.some((l) => l.state === "auto" && l.repaymentId === gotFirst.id),
+  "auto links are listed to check");
+
+console.log("context: all checks passed");

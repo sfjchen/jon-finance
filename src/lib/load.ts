@@ -30,7 +30,8 @@ export async function loadMatchTxns(db: Db, since: string): Promise<MatchTxn[]> 
   const rows = await pageAll((from, to) => db
     .from("transactions")
     .select(`id, posted_date, authorized_date, amount, raw_description, merchant_raw, merchant_norm, category_id,
-        category_source, plaid_pfc_primary, is_transfer, note:raw->>note, type:raw->>type, counterparties:raw->counterparties,
+        category_source, needs_review, category_confidence, plaid_pfc_primary, is_transfer, note:raw->>note,
+        type:raw->>type, counterparties:raw->counterparties,
         accounts!inner(institution_name, kind)`)
     .gte("posted_date", since)
     .eq("pending", false)
@@ -41,6 +42,7 @@ export async function loadMatchTxns(db: Db, since: string): Promise<MatchTxn[]> 
     .range(from, to));
   return rows.map(({ accounts, note, type, counterparties, ...t }) => ({
     ...t, amount: Number(t.amount), institution: accounts.institution_name, account_kind: accounts.kind,
+    category_confidence: t.category_confidence === null ? null : Number(t.category_confidence),
     raw: { note, type, counterparties },
   }));
 }

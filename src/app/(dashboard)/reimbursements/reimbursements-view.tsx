@@ -1,6 +1,7 @@
 /**
- * Client view for the Reimbursements page: KPI strip, the review queue, purchases with money still
- * owed, totals per person, unlinked repayments with a manual link picker, and settled purchases.
+ * Client view for the Reimbursements page, in 3 tabs: the review workspace (first, fills the screen), what
+ * is still owed (KPI strip, open purchases, totals per person, unlinked repayments with a manual link picker),
+ * and settled purchases.
  */
 "use client";
 
@@ -17,8 +18,11 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { money, shortDate } from "@/lib/format";
 import type { MatchTxn } from "@/lib/reimbursements/match";
+import type { ReviewModel } from "@/lib/reimbursements/review";
 import type { ExpenseSummary, Summary, Unmatched } from "@/lib/reimbursements/summary";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { linkRepayment, renamePerson, rescan, reviewLink, saveShared } from "./actions";
+import { ReviewWorkspace } from "./review-workspace";
 import { Section } from "@/components/section";
 
 type Run = (action: () => Promise<{ ok: boolean; error?: string; note?: string }>) => void;
@@ -182,8 +186,10 @@ function ExpenseTable({ rows, run }: { rows: ExpenseSummary[]; run: Run }) {
   );
 }
 
-/** Renders the whole page from a summary and routes every action through one pending transition. */
-export function ReimbursementsView({ summary }: { summary: Summary }) {
+/** Renders the page from a summary and the review model, and routes table actions through one transition. */
+export function ReimbursementsView({ summary, review, family }: {
+  summary: Summary; review: ReviewModel; family: string[];
+}) {
   const [pending, startTransition] = useTransition();
   const run: Run = (action) => startTransition(async () => {
     const res = await action();
@@ -194,129 +200,106 @@ export function ReimbursementsView({ summary }: { summary: Summary }) {
   const closed = summary.expenses.filter((e) => e.status !== "open");
 
   return (
-    <div className={pending ? "space-y-6 opacity-70" : "space-y-6"}>
-      <div className="flex items-baseline justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Reimbursements</h1>
-          <p className="text-sm text-muted-foreground">
-            Venmo and Zelle repayments linked to the purchases they pay back. Confirmed links reduce spending.
-          </p>
+    <Tabs defaultValue="review" className="gap-3 lg:h-[calc(100dvh-3rem)]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h1 className="text-xl font-semibold tracking-tight">Reimbursements</h1>
+        <TabsList>
+          <TabsTrigger value="review">Review</TabsTrigger>
+          <TabsTrigger value="owed">
+            Owed <span className="tabular-nums text-muted-foreground">{money(summary.totals.outstanding)}</span>
+          </TabsTrigger>
+          <TabsTrigger value="settled">Settled</TabsTrigger>
+        </TabsList>
+        <Button variant="outline" size="sm" className="ml-auto" disabled={pending} onClick={() => run(rescan)}>
+          Scan
+        </Button>
+      </div>
+
+      <TabsContent value="review" className="flex min-h-0 flex-col">
+        <ReviewWorkspace review={review} family={family} />
+      </TabsContent>
+
+      <TabsContent value="owed" className={pending ? "space-y-4 opacity-70" : "space-y-4"}>
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <KpiTile
+            label="Still owed to you" value={money(summary.totals.outstanding)} sub={`${open.length} open purchases`}
+          />
+          <KpiTile label="Paid back" value={money(summary.totals.received)} sub="confirmed, last 2 years" />
+          <KpiTile label="To review" value={summary.review.length} sub="suggested links" />
+          <KpiTile label="Unlinked repayments" value={summary.unmatched.length} sub="last 90 days" />
+        </section>
+
+        <Section
+          title="Still owed" hint="Set who owes what with Edit, or from a transaction's category menu"
+          empty={open.length === 0 && "Nobody owes you anything that is tracked here."}
+        >
+          <ExpenseTable rows={open} run={run} />
+        </Section>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Section
+            title="By person" hint="Type a name to rename or merge"
+            empty={summary.people.length === 0 && "No repayments linked yet."}
+          >
+            <Table>
+              <TableBody>
+                {summary.people.map((p) => (
+                  <TableRow key={p.key} className="text-[13.5px]">
+                    <TableCell>
+                      {p.key ? (
+                        <Input
+                          defaultValue={p.person} aria-label={`Name for ${p.person}`}
+                          className="h-7 text-sm border-transparent px-1 shadow-none"
+                          onBlur={(ev) => {
+                            const name = ev.target.value;
+                            if (name.trim() !== p.person) run(() => renamePerson({ personKey: p.key, name }));
+                          }}
+                        />
+                      ) : <span className="px-1 text-muted-foreground">{p.person}</span>}
+                    </TableCell>
+                    <TableCell className="text-right text-xs text-muted-foreground">
+                      paid back <Amount value={p.received} signed={false} />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {p.outstanding > 0 ?
+                        <>owes <Amount value={p.outstanding} signed={false} className="font-medium" /></> :
+                        "settled"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Section>
+
+          <Section
+            title="Unlinked repayments" hint="Money from people with no purchase attached"
+            empty={summary.unmatched.length === 0 && "Every recent repayment is linked."}
+          >
+            <Table>
+              <TableBody>
+                {summary.unmatched.map((u) => (
+                  <TableRow key={u.repayment.id} className="text-[13.5px]">
+                    <TableCell className="max-w-[240px]">
+                      <TxnCell t={u.repayment} name={u.person} sub={u.memo || u.repayment.institution} />
+                    </TableCell>
+                    <TableCell className="text-right"><Amount value={u.remaining} /></TableCell>
+                    <TableCell className="text-right"><LinkPicker u={u} run={run} /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Section>
         </div>
-        <Button variant="outline" size="sm" disabled={pending} onClick={() => run(rescan)}>Scan</Button>
-      </div>
+      </TabsContent>
 
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile
-          label="Still owed to you" value={money(summary.totals.outstanding)} sub={`${open.length} open purchases`}
-        />
-        <KpiTile label="Paid back" value={money(summary.totals.received)} sub="confirmed, last 400 days" />
-        <KpiTile label="To review" value={summary.review.length} sub="suggested links" />
-        <KpiTile label="Unlinked repayments" value={summary.unmatched.length} sub="last 90 days" />
-      </section>
-
-      <Section
-        title="Review" hint="A suggestion changes no totals until you confirm it"
-        empty={summary.review.length === 0 && "Nothing to review."}
-      >
-        <Table>
-          <TableBody>
-            {summary.review.map((l) => (
-              <TableRow key={l.id} className="text-[13.5px]">
-                <TableCell className="max-w-[220px]">
-                  <TxnCell t={l.repayment} name={l.person} sub={l.memo || l.repayment.institution} />
-                </TableCell>
-                <TableCell className="text-right"><Amount value={l.amount} /></TableCell>
-                <TableCell className="text-muted-foreground">for</TableCell>
-                <TableCell className="max-w-[240px]">
-                  <TxnCell t={l.expense} sub={money(-l.expense.amount)} />
-                </TableCell>
-                <TableCell className="hidden lg:table-cell text-xs text-muted-foreground">
-                  <span className="tabular-nums">{Math.round((l.score ?? 0) * 100)}%</span> · {l.reasons.join(", ")}
-                </TableCell>
-                <TableCell className="text-right whitespace-nowrap space-x-1">
-                  <Button size="xs" onClick={() => run(() => reviewLink({ id: l.id, status: "confirmed" }))}>
-                    Confirm
-                  </Button>
-                  <Button
-                    size="xs" variant="ghost"
-                    onClick={() => run(() => reviewLink({ id: l.id, status: "rejected" }))}
-                  >
-                    Reject
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Section>
-
-      <Section
-        title="Still owed" hint="Set who owes what with Edit, or from a transaction's category menu"
-        empty={open.length === 0 && "Nobody owes you anything that is tracked here."}
-      >
-        <ExpenseTable rows={open} run={run} />
-      </Section>
-
-      <div className="grid gap-4 lg:grid-cols-2">
+      <TabsContent value="settled" className={pending ? "opacity-70" : ""}>
         <Section
-          title="By person" hint="Type a name to rename or merge"
-          empty={summary.people.length === 0 && "No repayments linked yet."}
+          title="Settled" hint={`${closed.length} purchases`}
+          empty={closed.length === 0 && "No settled purchases yet."}
         >
-          <Table>
-            <TableBody>
-              {summary.people.map((p) => (
-                <TableRow key={p.key} className="text-[13.5px]">
-                  <TableCell>
-                    {p.key ? (
-                      <Input
-                        defaultValue={p.person} aria-label={`Name for ${p.person}`}
-                        className="h-7 text-sm border-transparent px-1 shadow-none"
-                        onBlur={(ev) => {
-                          const name = ev.target.value;
-                          if (name.trim() !== p.person) run(() => renamePerson({ personKey: p.key, name }));
-                        }}
-                      />
-                    ) : <span className="px-1 text-muted-foreground">{p.person}</span>}
-                  </TableCell>
-                  <TableCell className="text-right text-xs text-muted-foreground">
-                    paid back <Amount value={p.received} signed={false} />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {p.outstanding > 0 ?
-                      <>owes <Amount value={p.outstanding} signed={false} className="font-medium" /></> :
-                      "settled"}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <ExpenseTable rows={closed} run={run} />
         </Section>
-
-        <Section
-          title="Unlinked repayments" hint="Money from people with no purchase attached"
-          empty={summary.unmatched.length === 0 && "Every recent repayment is linked."}
-        >
-          <Table>
-            <TableBody>
-              {summary.unmatched.map((u) => (
-                <TableRow key={u.repayment.id} className="text-[13.5px]">
-                  <TableCell className="max-w-[240px]">
-                    <TxnCell t={u.repayment} name={u.person} sub={u.memo || u.repayment.institution} />
-                  </TableCell>
-                  <TableCell className="text-right"><Amount value={u.remaining} /></TableCell>
-                  <TableCell className="text-right"><LinkPicker u={u} run={run} /></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Section>
-      </div>
-
-      <Section
-        title="Settled" hint={`${closed.length} purchases`} empty={closed.length === 0 && "No settled purchases yet."}
-      >
-        <ExpenseTable rows={closed} run={run} />
-      </Section>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

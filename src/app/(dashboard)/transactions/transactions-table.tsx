@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { longDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { saveShared } from "../reimbursements/actions";
+import { restorePayments, saveShared, sortPayments } from "../reimbursements/actions";
 import { setTransactionCategory, toggleTransfer } from "./actions";
 
 export interface TxnRow {
@@ -73,6 +73,41 @@ export function TransactionsTable({ rows, categories, accounts, reviewOnly, init
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
 
   const patch = useCallback((id: string, p: Partial<TxnRow>) => setLocal((prev) => ({ ...prev, [id]: { ...(prev[id] ?? {}), ...p } })), []);
+  const [, startAccept] = useTransition();
+  // Review mode: a row with a category and the review flag carries a suggestion the owner can accept as is.
+  const suggested = reviewOnly ? pageRows.filter((r) => r.needs_review && r.category_id && !r.is_transfer) : [];
+
+  /**
+   * Accepts the suggested category on rows (filed as the owner's choice, which the engine learns from), patches
+   * them at once, and offers undo through a toast.
+   */
+  const accept = (list: TxnRow[]) => {
+    for (const r of list) patch(r.id, { category_source: "user", needs_review: false });
+    startAccept(async () => {
+      const res = await sortPayments({ items: list.map((r) => ({ id: r.id, category: r.category_id! })) });
+      if (!res.ok) {
+        for (const r of list) patch(r.id, { category_source: r.category_source, needs_review: true });
+        toast.error(res.error);
+        return;
+      }
+      toast.success(`Accepted ${list.length} suggestion${list.length > 1 ? "s" : ""}`, {
+        duration: 8000,
+        action: {
+          label: "Undo",
+          onClick: () => startAccept(async () => {
+            const u = await restorePayments({
+              items: list.map((r) => ({
+                id: r.id, category_id: r.category_id, category_confidence: r.category_confidence, needs_review: true,
+                category_source: r.category_source as "none",
+              })),
+            });
+            if (!u.ok) toast.error(u.error);
+            else for (const r of list) patch(r.id, { category_source: r.category_source, needs_review: true });
+          }),
+        },
+      });
+    });
+  };
 
   return (
     <div className="space-y-3">
@@ -104,6 +139,17 @@ export function TransactionsTable({ rows, categories, accounts, reviewOnly, init
         </div>
       </div>
 
+      {reviewOnly ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="tabular-nums">{suggested.length} rows on this page have a suggested category.</span>
+          <Button size="xs" variant="outline" disabled={!suggested.length} onClick={() => accept(suggested)}>
+            Accept all {suggested.length}
+          </Button>
+          <Link href="/reimbursements" className="ml-auto underline underline-offset-2">
+            Payments to people sort faster in the review workspace
+          </Link>
+        </div>
+      ) : null}
       <div className="rounded-lg border border-border overflow-hidden">
         <Table>
           <TableHeader>
@@ -133,16 +179,29 @@ export function TransactionsTable({ rows, categories, accounts, reviewOnly, init
                   </TableCell>
                   <TableCell className="hidden lg:table-cell text-xs text-muted-foreground truncate max-w-[220px]">{r.account_label}</TableCell>
                   <TableCell>
-                    <CategoryPicker
-                      row={r}
-                      category={c}
-                      categories={categories}
-                      onChange={(categoryId, applyToMerchant) => {
-                        patch(r.id, { category_id: categoryId, category_source: "user", needs_review: false });
-                        return setTransactionCategory({ transactionId: r.id, categoryId, applyToMerchant });
-                      }}
-                      onToggleTransfer={(v) => { patch(r.id, { is_transfer: v }); return toggleTransfer({ transactionId: r.id, isTransfer: v }); }}
-                    />
+                    <div className="flex items-center gap-1">
+                      {reviewOnly && r.needs_review && r.category_id && !r.is_transfer ? (
+                        <Button
+                          size="icon-xs" variant="ghost" aria-label="Accept suggested category"
+                          onClick={() => accept([r])}
+                        >
+                          <Check />
+                        </Button>
+                      ) : null}
+                      <CategoryPicker
+                        row={r}
+                        category={c}
+                        categories={categories}
+                        onChange={(categoryId, applyToMerchant) => {
+                          patch(r.id, { category_id: categoryId, category_source: "user", needs_review: false });
+                          return setTransactionCategory({ transactionId: r.id, categoryId, applyToMerchant });
+                        }}
+                        onToggleTransfer={(v) => {
+                          patch(r.id, { is_transfer: v });
+                          return toggleTransfer({ transactionId: r.id, isTransfer: v });
+                        }}
+                      />
+                    </div>
                   </TableCell>
                   <TableCell className="text-right"><Amount value={r.amount} /></TableCell>
                 </TableRow>

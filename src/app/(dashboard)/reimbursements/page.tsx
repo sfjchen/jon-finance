@@ -1,18 +1,20 @@
 /**
- * Reimbursements page: what friends still owe for purchases the owner paid, suggested repayment links
- * waiting for review, and repayments nothing is linked to yet.
+ * Reimbursements page: the review workspace first (payments to people to sort, repayments to link), then
+ * what friends still owe for purchases the owner paid, totals per person, and settled purchases.
  */
 import { requireOwner } from "@/lib/auth";
 import { isoDate } from "@/lib/format";
 import { loadLinks, loadMatchTxns } from "@/lib/pipeline/reimbursements";
-import { summarize, type Share } from "@/lib/reimbursements/summary";
+import { buildContext } from "@/lib/reimbursements/context";
+import { buildReview } from "@/lib/reimbursements/review";
+import { aliasName, summarize, type Share } from "@/lib/reimbursements/summary";
 import { Card } from "@/components/ui/card";
 import { ReimbursementsView } from "./reimbursements-view";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Reimbursements" };
 
-const HISTORY_DAYS = 400;
+const HISTORY_DAYS = 730;
 const UNMATCHED_DAYS = 90;
 
 /** Returns the ISO date `n` days before now. */
@@ -34,8 +36,9 @@ function Unavailable({ why }: { why: string }) {
 }
 
 /**
- * Loads the last 400 days of ledger rows with every link and setting, and renders the summary.
- * Unlinked repayments are listed for 90 days, after which they stop asking for attention.
+ * Loads 2 years of ledger rows (the same history the categorizer learns from) with every link, setting and
+ * family rule, and renders the review model and the summary. Unlinked repayments are listed for 90 days,
+ * after which they stop asking for attention.
  */
 export default async function ReimbursementsPage() {
   const { supabase } = await requireOwner();
@@ -46,23 +49,30 @@ export default async function ReimbursementsPage() {
       loadLinks(supabase),
       supabase.from("shared_expenses").select("transaction_id, expected_back, shares, written_off"),
       supabase.from("person_aliases").select("person_key, display_name"),
+      supabase.from("category_rules").select("pattern").eq("mark_transfer", true).eq("is_regex", true)
+        .eq("priority", 15),
     ]);
   } catch (e) {
     return <Unavailable why={e instanceof Error ? e.message : String(e)} />;
   }
-  const [txns, links, shared, aliases] = loaded;
-  const why = shared.error?.message ?? aliases.error?.message;
+  const [txns, links, shared, aliases, rules] = loaded;
+  const why = shared.error?.message ?? aliases.error?.message ?? rules.error?.message;
   if (why) return <Unavailable why={why} />;
 
+  const aliasMap = new Map((aliases.data ?? []).map((a) => [a.person_key, a.display_name]));
   const summary = summarize(
     txns, links,
     (shared.data ?? []).map((s) => ({
       ...s, expected_back: s.expected_back === null ? null : Number(s.expected_back),
       shares: s.shares as unknown as Share[],
     })),
-    new Map((aliases.data ?? []).map((a) => [a.person_key, a.display_name])),
+    aliasMap,
   );
   const cutoff = daysAgo(UNMATCHED_DAYS);
-  const unmatched = summary.unmatched.filter((u) => u.repayment.posted_date >= cutoff);
-  return <ReimbursementsView summary={{ ...summary, unmatched }} />;
+  const recent = { ...summary, unmatched: summary.unmatched.filter((u) => u.repayment.posted_date >= cutoff) };
+  const review = buildReview(txns, links, recent, (raw) => aliasName(raw, aliasMap), buildContext(txns));
+  // Family rules read back as the sorted name words of their lookaheads, which is the person key.
+  const family = (rules.data ?? []).map((r) => [...r.pattern.matchAll(/\\b([A-Z]+)\\b/gi)]
+    .map((m) => m[1]!.toUpperCase()).sort().join(" ")).filter(Boolean);
+  return <ReimbursementsView summary={recent} review={review} family={family} />;
 }

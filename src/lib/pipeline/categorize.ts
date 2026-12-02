@@ -4,7 +4,8 @@ import type { AdminClient } from "@/lib/supabase/admin";
 import { resolvePlaidCategory } from "@/lib/categories";
 import { displayNameFromNorm } from "@/lib/pipeline/normalize";
 import { classifyMerchants, type MerchantToClassify } from "@/lib/llm/gemini";
-import { guessP2P, learnP2P, p2pOf } from "@/lib/reimbursements/match";
+import { calibrateCategories, fileGuess, guessP2P, learnP2P, p2pOf } from "@/lib/reimbursements/match";
+import { buildContext } from "@/lib/reimbursements/context";
 import { loadMatchTxns } from "@/lib/pipeline/reimbursements";
 import { isoDate } from "@/lib/format";
 import type { Tables } from "@/types/database";
@@ -37,8 +38,10 @@ function ruleMatches(rule: Rule, t: Txn): boolean {
  * Categorize every transaction whose category_source is 'none' (or all when `force`).
  * Order: user-locked merchant → rule → person-to-person → merchant cache → Plaid PFC (high confidence) → LLM → review.
  * Person-to-person rows (Venmo, Zelle) stop at their own step: a friend's name is not a merchant and never goes to the LLM.
+ * `p2pOnly` touches person-to-person rows alone (no merchant cache writes, no LLM): the review page runs it after each
+ * owner decision, so what the engine just learned files the payments it is now sure about.
  */
-export async function categorizePending(db: AdminClient, opts: { force?: boolean } = {}) {
+export async function categorizePending(db: AdminClient, opts: { force?: boolean; p2pOnly?: boolean } = {}) {
   const query = db
     .from("transactions")
     .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw")
@@ -56,10 +59,15 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
   ]);
   const merchantByNorm = new Map<string, Merchant>((merchants ?? []).map((m) => [m.normalized_name, m]));
 
-  // Past decisions on payments to people (2 years) steer the suggestions for new ones.
-  const learned = learnP2P(await loadMatchTxns(db, isoDate(new Date(Date.now() - 730 * 86_400_000))).catch(() => []));
+  // Past decisions on payments to people (2 years) steer the suggestions for new ones; the same rows give each
+  // payment its context (events, per-person history) and the owner's acceptance rate per kind of evidence.
+  const history = await loadMatchTxns(db, isoDate(new Date(Date.now() - 730 * 86_400_000))).catch(() => []);
+  const learned = learnP2P(history), ctx = buildContext(history), calib = calibrateCategories(history, ctx);
   const { data: accts } = await db.from("accounts").select("id, kind, institution_name");
   const accountById = new Map((accts ?? []).map((a) => [a.id, a]));
+  const acctOf = (id: string) => ({
+    institution: accountById.get(id)?.institution_name ?? "", account_kind: accountById.get(id)?.kind ?? "other",
+  });
 
   type Update = { id: string; category_id: string | null; category_source: Txn["category_source"]; category_confidence: number | null; merchant_id: string | null; needs_review: boolean; is_transfer?: boolean; is_excluded?: boolean };
   const updates: Update[] = [];
@@ -80,7 +88,7 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
     }
     // 2. rules
     const rule = (rules ?? []).find((r) => ruleMatches(r, t));
-    if (rule) {
+    if (rule && !(opts.p2pOnly && !p2pOf({ ...t, ...acctOf(t.account_id) }))) {
       ruleHits.set(rule.id, (ruleHits.get(rule.id) ?? 0) + 1);
       updates.push({
         id: t.id, category_id: rule.category_id, category_source: "rule", category_confidence: 1, merchant_id: m?.id ?? null, needs_review: false,
@@ -90,13 +98,14 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
     }
     // 3. person-to-person: an inflow is not income (a confirmed reimbursement link nets it against the purchase),
     //    an outflow takes its category from the memo or from what the owner chose before, else waits in review.
-    const acct = accountById.get(t.account_id);
-    const p = p2pOf({ ...t, institution: acct?.institution_name ?? "", account_kind: acct?.kind ?? "other" });
+    const p = p2pOf({ ...t, ...acctOf(t.account_id) });
     if (p) {
       const g = Number(t.amount) > 0 ?
-          { category: "TRANSFER_IN_OTHER_TRANSFER_IN", confidence: 0.7 } : guessP2P(p, learned);
-      // A weak guess is kept as a suggestion: the category is set, and the row stays in the review queue.
-      const review = !g || g.confidence < 0.6;
+          { category: "TRANSFER_IN_OTHER_TRANSFER_IN", confidence: 0.7 } :
+          guessP2P(p, learned, ctx.byId.get(t.id), ctx);
+      // A guess the owner's track record (or, before 10 decisions, a 0.6 confidence) does not back is kept as a
+      // suggestion: the category is set, and the row stays in the review queue.
+      const review = !g || ("kind" in g ? !fileGuess(g, calib) : false);
       if (!g && t.needs_review) continue; // already waiting for the owner, nothing to rewrite
       updates.push({
         id: t.id, category_id: g?.category ?? null, category_source: g && !review ? "rule" : "none",
@@ -105,6 +114,7 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       continue;
     }
 
+    if (opts.p2pOnly) continue;
     // 4. merchant cache
     if (m?.category_id && m.source !== "none") {
       const conf = Number(m.confidence ?? 0.8);
@@ -195,7 +205,8 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       chunk.map((u) => {
         const { id, ...rest } = u;
         if (rest.needs_review) review += 1;
-        return db.from("transactions").update(rest).eq("id", id);
+        // Never overwrite a decision the owner made while this run was working.
+        return db.from("transactions").update(rest).eq("id", id).neq("category_source", "user");
       }),
     );
   }

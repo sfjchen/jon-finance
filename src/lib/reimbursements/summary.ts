@@ -70,6 +70,8 @@ export interface Summary {
   expenses: ExpenseSummary[];
   people: PersonLine[];
   review: LinkView[];
+  /** Links the engine confirmed on its own, newest first, for the owner to spot-check. */
+  autoLinked: LinkView[];
   unmatched: Unmatched[];
   totals: { outstanding: number; received: number };
 }
@@ -195,6 +197,8 @@ export function summarize(
     expenses,
     people: [...totalByPerson.values()].sort((a, b) => b.outstanding - a.outstanding || b.received - a.received),
     review: views.filter((v) => v.status === "suggested").sort((a, b) => (b.score ?? 0) - (a.score ?? 0)),
+    autoLinked: views.filter((v) => v.status === "confirmed" && v.source === "auto")
+      .sort((a, b) => b.repayment.posted_date.localeCompare(a.repayment.posted_date)),
     unmatched,
     totals: {
       outstanding: cents(expenses.reduce((a, e) => a + e.outstanding, 0)),
