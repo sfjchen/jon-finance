@@ -52,3 +52,6 @@ next-env.d.ts
 *.sqlite
 /supabase/.temp/
 !.env.example
+
+# agent worktrees
+.claude/worktrees/
