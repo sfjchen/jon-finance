@@ -1,11 +1,16 @@
 /**
  * Investments page: Taxable | Roth tabs, each with total value, cost basis and unrealized gain, the latest
  * holdings per account joined to securities, allocation by asset class, concentration flags and recent
- * investment transactions.
+ * investment transactions, plus a Performance section (TWR, XIRR and a benchmark replay) per tab.
  */
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
 import { pageAll } from "@/lib/pipeline/reimbursements";
+import { refreshPrices } from "@/lib/pipeline/prices";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isoDate } from "@/lib/format";
+import { addDays, performance, type InvTx, type PriceMap } from "@/lib/analytics/returns";
+import type { Json } from "@/types/database";
 import {
   allocation, buildPositions, concentrated, isRoth, totals, type HoldIn, type SecIn,
 } from "@/lib/analytics/investments";
@@ -18,6 +23,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Investments" };
 
 const RECENT = 15;
+const BENCHMARK = "SPY";
 
 /** Loads investment accounts, their latest holdings, securities and recent transactions, then renders the tabs. */
 export default async function InvestmentsPage() {
@@ -58,6 +64,43 @@ export default async function InvestmentsPage() {
     ...s, close_price: s.close_price === null ? null : Number(s.close_price),
   }]));
 
+  // Performance inputs: a security's ticker (else its name) keys its quantities and prices, and cash equivalents
+  // price at 1.
+  const key = (id: string | null) => (id ? secs.get(id)?.ticker || secs.get(id)?.name || null : null);
+  const flat = new Set([...secs.values()].filter((x) => x.is_cash_equivalent || x.asset_class === "cash")
+    .map((x) => x.ticker || x.name || ""));
+  const today = isoDate();
+  const tickers = [...new Set([BENCHMARK, ...held.flat().map((h) => secs.get(h.security_id)?.ticker ?? "")])]
+    .filter((t) => t && !flat.has(t));
+  // Refreshes closes at most once a day (and when a new ticker appears). Never breaks the page.
+  try {
+    const admin = createAdminClient();
+    const { data: g } = await admin.from("analytics_cache").select("payload").eq("key", "prices_refreshed")
+      .maybeSingle();
+    const prev = g?.payload as { day?: string; tickers?: string[] } | null | undefined;
+    if (prev?.day !== today || tickers.some((t) => !prev?.tickers?.includes(t))) {
+      await refreshPrices(admin, tickers);
+      await admin.from("analytics_cache")
+        .upsert({ key: "prices_refreshed", payload: { day: today, tickers } as unknown as NonNullable<Json> });
+    }
+  } catch {
+    // Prices stay as stored; the Performance section shows why a number is unavailable.
+  }
+  const tickerOf = new Map(secRows.filter((x) => x.ticker && tickers.includes(x.ticker))
+    .map((x): [string, string] => [x.id, x.ticker!]));
+  const prices: PriceMap = new Map();
+  try {
+    const rows = await pageAll((from, to) => supabase.from("security_prices").select("security_id, date, close")
+      .in("security_id", [...tickerOf.keys()]).gte("date", addDays(today, -760))
+      .order("security_id").order("date").range(from, to));
+    for (const r of rows) {
+      const t = tickerOf.get(r.security_id)!;
+      prices.set(t, (prices.get(t) ?? new Map()).set(r.date, Number(r.close)));
+    }
+  } catch {
+    // No stored prices: every performance number reports "no price history".
+  }
+
   const defs = [{ key: "taxable", label: "Taxable", roth: false }, { key: "roth", label: "Roth", roth: true }];
   const tabs = await Promise.all(defs
     .map(async (t) => {
@@ -67,7 +110,21 @@ export default async function InvestmentsPage() {
       const { data: tx } = ids.length === 0 ? { data: [] } : await supabase.from("investment_transactions")
         .select("id, date, type, name, quantity, price, amount, security_id")
         .in("account_id", ids).order("date", { ascending: false }).order("id").limit(RECENT);
+      const all = ids.length === 0 ? [] : await pageAll((from, to) => supabase.from("investment_transactions")
+        .select("date, type, subtype, security_id, quantity, price, amount").in("account_id", ids)
+        .order("date").order("id").range(from, to));
+      const txns = all.map((x): InvTx => ({
+        date: x.date, type: x.type, subtype: x.subtype, ticker: key(x.security_id),
+        quantity: x.quantity === null ? null : Number(x.quantity), price: x.price === null ? null : Number(x.price),
+        amount: Number(x.amount),
+      }));
+      const perf = performance({
+        hold: positions.filter((p) => p.quantity !== 0)
+          .map((p) => ({ ticker: p.ticker || p.name, quantity: p.quantity })),
+        txns, prices, bench: BENCHMARK, flat, today,
+      });
       const panel: PanelData = {
+        perf, bench: BENCHMARK,
         accounts: mine.map((a) => ({
           id: a.id, name: a.name, balance: a.current_balance === null ? null : Number(a.current_balance),
         })),

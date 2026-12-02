@@ -10,6 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { money, moneyCompact, percentDelta, shortDate } from "@/lib/format";
 import { CONCENTRATION_LIMIT, type Position, type Slice, type Totals } from "@/lib/analytics/investments";
 import { Section } from "@/components/section";
+import type { Perf, WindowKey } from "@/lib/analytics/returns";
+import { PerformanceSection } from "./performance-section";
 
 export interface TxnRow {
   id: string;
@@ -28,6 +30,8 @@ export interface PanelData {
   alloc: Slice[];
   flagged: Position[];
   txns: TxnRow[];
+  perf: Record<WindowKey, Perf>;
+  bench: string;
 }
 
 /** Formats a share quantity with up to 4 decimals. */
@@ -37,7 +41,7 @@ function qty(n: number | null): string {
 
 /** Renders one tab of the Investments page from its prepared data. */
 export function PortfolioPanel({ data, label }: { data: PanelData; label: string }) {
-  const { accounts, positions, totals: t, alloc, flagged, txns } = data;
+  const { accounts, positions, totals: t, alloc, flagged, txns, perf, bench } = data;
   if (accounts.length === 0) {
     return <Card className="p-6 shadow-none text-sm text-muted-foreground">No {label} accounts linked yet.</Card>;
   }
@@ -69,6 +73,8 @@ export function PortfolioPanel({ data, label }: { data: PanelData; label: string
       <p className="text-xs text-muted-foreground">
         Accounts: {accounts.map((a) => `${a.name} ${a.balance === null ? "" : money(a.balance)}`.trim()).join(" · ")}
       </p>
+
+      <PerformanceSection perf={perf} bench={bench} />
 
       <Section title="Allocation" hint="by asset class">
         {alloc.length === 0 ? (
