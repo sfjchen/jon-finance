@@ -334,6 +334,22 @@ async function syncLiabilities(db: AdminClient, item: Item, accountMap: Map<stri
 }
 
 /**
+ * Takes a lock that is a cache row whose primary key lets only 1 insert win, waiting up to LOCK_WAIT_MS. A lock
+ * left by a killed run is dropped once stale, and a caller that waited the whole window goes ahead anyway (false),
+ * since every stage is idempotent. Returns whether this caller holds the lock and must delete the row after.
+ */
+async function takeLock(db: AdminClient, key: string, owner: string): Promise<boolean> {
+  const until = Date.now() + LOCK_WAIT_MS;
+  while (Date.now() < until) {
+    await db.from("analytics_cache").delete().eq("key", key)
+        .lt("computed_at", new Date(Date.now() - LOCK_STALE_MS).toISOString());
+    if (!(await db.from("analytics_cache").insert({ key, payload: { item: owner } })).error) return true;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  return false;
+}
+
+/**
  * Warnings a webhook recorded that a successful sync does not settle: the owner still has to renew consent or add
  * the new accounts in update mode. Only that flow (`/api/plaid/repair`) or a LOGIN_REPAIRED webhook clears them.
  */
@@ -355,7 +371,19 @@ export async function syncItem(
     await db.from("plaid_items").update({ consent_expires_at: acct.item.consent_expiration_time ?? null })
         .eq("id", item.id);
 
-    const tx = await syncTransactions(db, item, accountMap);
+    // 2 syncs of 1 Item (cron and a webhook) must not interleave pages, or the slower one could write back a row
+    // the faster one removed and then store a cursor past that removal. They take turns, and the second one
+    // starts from the cursor the first one saved.
+    const itemLock = `sync_lock:${item.id}`;
+    const ownsItem = await takeLock(db, itemLock, item.item_id);
+    let tx: Awaited<ReturnType<typeof syncTransactions>>;
+    try {
+      const { data: fresh } = await db.from("plaid_items").select("transactions_cursor").eq("id", item.id).single();
+      if (fresh) item.transactions_cursor = fresh.transactions_cursor;
+      tx = await syncTransactions(db, item, accountMap);
+    } finally {
+      if (ownsItem) await db.from("analytics_cache").delete().eq("key", itemLock);
+    }
     result.added = tx.added; result.modified = tx.modified; result.removed = tx.removed;
 
     result.holdings = await syncInvestments(db, item, accountMap);
@@ -366,17 +394,8 @@ export async function syncItem(
     for (const accountId of accountMap.values()) await reconcileOverlap(db, accountId, warnings);
     if (warnings.length) console.error("[sync] overlap reconciliation", warnings.join("; "));
 
-    // The shared stages read every account, so banks linked back to back take turns here: the lock is
-    // a cache row whose primary key lets only 1 insert win. A lock left by a killed run is dropped
-    // once stale, and a sync that waited the whole window goes ahead, since every stage is idempotent.
-    const until = Date.now() + LOCK_WAIT_MS;
-    let locked = false;
-    while (!locked && Date.now() < until) {
-      await db.from("analytics_cache").delete().eq("key", LOCK_KEY)
-          .lt("computed_at", new Date(Date.now() - LOCK_STALE_MS).toISOString());
-      locked = !(await db.from("analytics_cache").insert({ key: LOCK_KEY, payload: { item: item.item_id } })).error;
-      if (!locked) await new Promise((r) => setTimeout(r, 3000));
-    }
+    // The shared stages read every account, so banks linked back to back take turns here.
+    const locked = await takeLock(db, LOCK_KEY, item.item_id);
     let cat: Awaited<ReturnType<typeof categorizePending>>;
     try {
       const since = tx.earliest ?? daysAgo(45);
