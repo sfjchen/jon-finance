@@ -2,8 +2,10 @@
  * Exchanges a Plaid Link public token for an Item and stores it with its access token sealed. The first sync runs
  * after the response, so the next bank can be linked meanwhile; its `sync_runs` row is written first, so the
  * Accounts page shows it syncing as soon as it reloads. Removing an Item frees no slot on the Trial plan, so no
- * Item is ever removed here: a second login at a linked bank is kept, and only an Item whose every account mask
- * already belongs to an active Item of the same bank is stored as `removed` (token kept, never synced).
+ * Item is ever removed here, and its sealed token is stored right after the exchange, before any lookup that could
+ * fail. A login that shares any account (by mask, else by name) with a linked Item of the same bank would double
+ * that account's history, so it is kept as `removed` (never synced) and the owner is pointed to Fix; a second
+ * login with other accounts is linked normally.
  */
 import { after, NextResponse } from "next/server";
 import { isAuthorizedRequest } from "@/lib/auth";
@@ -31,17 +33,27 @@ export async function POST(req: Request) {
   const db = createAdminClient();
   try {
     const { data: ex } = await plaid.itemPublicTokenExchange({ public_token });
+    // Stored at once as `removed` (nothing syncs it), so a failure below never loses the token of a used slot.
+    const { error: kept } = await db.from("plaid_items").upsert(
+      { item_id: ex.item_id, access_token: sealToken(ex.access_token), status: "removed", error_message: "Linking" },
+      { onConflict: "item_id" },
+    );
+    if (kept) throw kept;
     const { data: acct } = await plaid.accountsGet({ access_token: ex.access_token });
     const instId = acct.item.institution_id ?? null;
 
     let duplicate = false;
     if (instId) {
       const { data: live } = await db.from("plaid_items").select("id")
-          .eq("institution_id", instId).eq("status", "active").neq("item_id", ex.item_id);
+          .eq("institution_id", instId).neq("status", "removed").neq("item_id", ex.item_id);
       if (live?.length) {
-        const { data: known } = await db.from("accounts").select("mask").in("plaid_item_id", live.map((i) => i.id));
-        const masks = new Set((known ?? []).flatMap((a) => (a.mask ? [a.mask] : [])));
-        duplicate = acct.accounts.length > 0 && acct.accounts.every((a) => !!a.mask && masks.has(a.mask));
+        const { data: known, error: kErr } = await db.from("accounts").select("mask, name, official_name")
+            .in("plaid_item_id", live.map((i) => i.id));
+        if (kErr) throw kErr;
+        const key = (a: { mask?: string | null; name: string; official_name?: string | null }) =>
+          a.mask ? `m:${a.mask}` : `n:${(a.official_name ?? a.name).toLowerCase()}`;
+        const seen = new Set((known ?? []).map(key));
+        duplicate = acct.accounts.some((a) => seen.has(key(a)));
       }
     }
 
@@ -65,10 +77,8 @@ export async function POST(req: Request) {
 
     const { data: item, error } = await db
       .from("plaid_items")
-      .upsert(
+      .update(
         {
-          item_id: ex.item_id,
-          access_token: sealToken(ex.access_token),
           institution_id: instId,
           institution_name: institutionName,
           institution_logo: logo,
@@ -76,15 +86,16 @@ export async function POST(req: Request) {
           products: (acct.item.products ?? []) as string[],
           consent_expires_at: acct.item.consent_expiration_time ?? null,
           status: duplicate ? "removed" : "active",
-          error_message: duplicate ? "Same accounts as a linked login, so it is not synced." : null,
+          error_message: duplicate ? "Shares accounts with a linked login, so it is not synced." : null,
         },
-        { onConflict: "item_id" },
       )
+      .eq("item_id", ex.item_id)
       .select("*")
       .single();
-    if (error || !item) throw error ?? new Error("item insert failed");
+    if (error || !item) throw error ?? new Error("item update failed");
     if (duplicate) {
-      return NextResponse.json({ error: `${institutionName ?? "This bank"} is already linked with these accounts` },
+      const bank = institutionName ?? "This bank";
+      return NextResponse.json({ error: `${bank} is already linked with these accounts. Use Fix on its chip.` },
         { status: 409 });
     }
 

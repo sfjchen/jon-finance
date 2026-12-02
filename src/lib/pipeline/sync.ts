@@ -22,8 +22,8 @@ const LOCK_KEY = "pipeline_lock";
 /** Older than the 300-second function limit, so only a lock left by a killed run is ever this old. */
 const LOCK_STALE_MS = 6 * 60_000;
 /** Waits for the shared stages and for the Item's transactions stage; together they leave time to work in 300 s. */
-const LOCK_WAIT_MS = 120_000;
-const ITEM_WAIT_MS = 60_000;
+const LOCK_WAIT_MS = 90_000;
+const ITEM_WAIT_MS = 30_000;
 
 export interface SyncResult {
   item_id: string;
@@ -409,7 +409,8 @@ export async function syncItem(
 
     // 2 syncs of 1 Item (cron and a webhook) must not interleave pages, or the slower one could write back a row
     // the faster one removed and then store a cursor past that removal. They take turns, and the second one
-    // starts from the cursor the first one saved; one still busy after the wait already covers these changes.
+    // starts from the cursor the first one saved. One still busy after the wait is skipped; changes it misses
+    // arrive with the next webhook or the daily cron.
     const notes: string[] = [];
     let tx = await withLock(db, `sync_lock:${item.id}`, ITEM_WAIT_MS, async () => {
       const { data: fresh } = await db.from("plaid_items").select("transactions_cursor").eq("id", item.id).single();
@@ -462,13 +463,16 @@ export async function syncItem(
     const code = err.response?.data?.error_code ?? null;
     const msg = err.response?.data?.error_message ?? err.message ?? "Unknown error";
     result.error = code ? `${code}: ${msg}` : msg;
-    // A sign-in error always shows; any other failure leaves a sticky warning in place (the run keeps the error).
+    // A sign-in error always shows. Any other failure leaves a sticky warning, or an error a webhook stored during
+    // this sync, in place; the run keeps its own error either way.
     const mark = db.from("plaid_items").update({
       status: code === "ITEM_LOGIN_REQUIRED" ? "login_required" : "error",
       error_code: code, error_message: msg,
     }).eq("id", item.id);
-    await (code === "ITEM_LOGIN_REQUIRED" ? mark :
-      mark.or(`error_code.is.null,error_code.not.in.(${STICKY_CODES.join(",")})`));
+    if (code === "ITEM_LOGIN_REQUIRED") await mark;
+    else if (!STICKY_CODES.includes(stored.error_code ?? "")) {
+      await (stored.error_code ? mark.eq("error_code", stored.error_code) : mark.is("error_code", null));
+    }
     if (run) await db.from("sync_runs").update({ finished_at: new Date().toISOString(), status: "error", error: result.error }).eq("id", run.id);
   }
   return result;
