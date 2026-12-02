@@ -1,4 +1,4 @@
-# jon-finance
+# personal-finance
 
 Single-user, read-only personal finance insights app. Next.js 16 (App Router) + Supabase + Vercel. Owner: Jon (jchen04@stanford.edu, GitHub sfjchen).
 
@@ -31,7 +31,7 @@ npm run purge:sandbox       # dry run; -- --yes deletes Plaid sandbox Items befo
 npm run test:sql            # all migrations + view checks on a throwaway local Postgres (brew install postgresql@18)
 npm run mcp                 # local stdio MCP server for Claude Code (.mcp.json) and kandev; see docs/MCP.md
 npm run plaid:webhooks      # dry run; -- --yes points every Item's webhook at finance.sfjc.dev/api/plaid/webhook
-npm run backup              # gzip JSON of every table to ~/dev/backups/jon-finance (daily LaunchAgent); -- --verify compares counts
+npm run backup              # gzip JSON of every table to ~/dev/backups/personal-finance (daily LaunchAgent); -- --verify compares counts
 ```
 
 ## Conventions (match jon-fun)
@@ -48,7 +48,7 @@ npm run backup              # gzip JSON of every table to ~/dev/backups/jon-fina
 `.env.local` (local) and Vercel project env (prod): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`, `ALLOWED_EMAIL` (comma-separated, each also a row in `allowed_users`), `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (sandbox|production), `GEMINI_API_KEY`, `GEMINI_MODEL` (optional), `CRON_SECRET`, `TOKEN_ENC_KEY` (seals Plaid tokens, `src/lib/crypto.ts`; never rotate without re-sealing with `npm run seal:tokens`).
 
 ## Infra
-- Supabase project `jon-finance` ref `wnwwqpfooftxzxmsjkhn` (us-west-1). Linked via CLI.
-- Vercel project `jon-finance` → finance.sfjc.dev. Cron: `GET /api/sync` daily 12:00 UTC.
-- GitHub `sfjchen/jon-finance` (public, no data or secrets in it), deploys from `main`.
-- Local checkout lives at `~/Desktop/Jon-fun/finance`, nested inside jon-fun like `Veridian/` and gitignored there. It is its own repo, Supabase project, and Vercel project. `next.config.ts` pins `turbopack.root` for that reason.
+- Supabase project `personal-finance` ref `wnwwqpfooftxzxmsjkhn` (us-west-1). Linked via CLI.
+- Vercel project `personal-finance` → finance.sfjc.dev. Cron: `GET /api/sync` daily 12:00 UTC.
+- GitHub `sfjchen/personal-finance` (public, no data or secrets in it), deploys from `main`.
+- Local checkout lives at `~/Desktop/Jon-fun/personal-finance`, nested inside jon-fun like `Veridian/` and gitignored there. It is its own repo, Supabase project, and Vercel project. `next.config.ts` pins `turbopack.root` for that reason.

@@ -1,5 +1,5 @@
 /**
- * Read tools of the jon-finance MCP server. Each one loads rows through the Store and runs the same pure
+ * Read tools of the personal-finance MCP server. Each one loads rows through the Store and runs the same pure
  * analytics function the matching page runs (cash flow, recurring, net worth, investments, stocks, cards,
  * look-offs, reimbursements), with the page's own windows, so a number in chat equals the number on the page.
  * Amounts are signed numbers (negative = money left the account), dates are ISO strings, and descriptions have

@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { isDevLocal } from "@/lib/auth";
 import { LoginForm } from "./login-form";
 
-export const metadata = { title: "Sign in · jon-finance" };
+export const metadata = { title: "Sign in · personal-finance" };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const params = await searchParams;
@@ -19,7 +19,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
     <main className="flex min-h-screen items-center justify-center bg-background p-6">
       <div className="w-full max-w-sm space-y-6">
         <div className="space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight">jon-finance</h1>
+          <h1 className="text-xl font-semibold tracking-tight">personal-finance</h1>
           <p className="text-sm text-muted-foreground">Private. Read-only. One allowed email.</p>
         </div>
         <LoginForm next={next} error={error} />

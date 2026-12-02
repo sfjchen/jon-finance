@@ -25,7 +25,7 @@ Read (same pure functions and windows as the pages, so numbers match them):
 | `review_queue` | `payments` (uncategorized or flagged) or `links` (suggested and unlinked repayments) |
 | `categories` | Valid category ids |
 
-Write (review data only, idempotent, each takes a `reason`, returns before and after, logs to `~/dev/logs/jon-finance-mcp.log`):
+Write (review data only, idempotent, each takes a `reason`, returns before and after, logs to `~/dev/logs/personal-finance-mcp.log`):
 
 | Tool | Changes |
 |---|---|
@@ -43,20 +43,20 @@ Prompts: `review-payments` (clears the payments queue in batches, asks about wha
 ## Claude Code
 `.mcp.json` at the repo root registers the server (`npm run --silent mcp`).
 1. Open Claude Code in this repo (the main checkout, which has `node_modules`).
-2. Approve `jon-finance` when asked, or run `/mcp` to check it is connected.
-3. Ask a question, or run `/mcp__jon-finance__review-payments` or `/mcp__jon-finance__monthly-checkin`.
+2. Approve `personal-finance` when asked, or run `/mcp` to check it is connected.
+3. Ask a question, or run `/mcp__personal-finance__review-payments` or `/mcp__personal-finance__monthly-checkin`.
 
 ## kandev
 Add it once as a Workspace MCP definition: **Settings > Workspaces > _workspace_ > MCP servers > Add custom**.
 
 | Field | Value |
 |---|---|
-| Runtime name | `jon-finance` |
-| Display name | `Jon Finance` |
+| Runtime name | `personal-finance` |
+| Display name | `Personal Finance` |
 | Setup | Existing executable |
 | Transport | stdio |
 | Command | `/Users/jchen04mac/.nvm/versions/node/v22.18.0/bin/node` |
-| Arguments (1 per row) | `/Users/jchen04mac/Desktop/Jon-fun/finance/node_modules/tsx/dist/cli.mjs`, `--tsconfig`, `/Users/jchen04mac/Desktop/Jon-fun/finance/tsconfig.json`, `/Users/jchen04mac/Desktop/Jon-fun/finance/mcp/server.ts` |
+| Arguments (1 per row) | `/Users/jchen04mac/Desktop/Jon-fun/personal-finance/node_modules/tsx/dist/cli.mjs`, `--tsconfig`, `/Users/jchen04mac/Desktop/Jon-fun/personal-finance/tsconfig.json`, `/Users/jchen04mac/Desktop/Jon-fun/personal-finance/mcp/server.ts` |
 | Secret bindings | none (the server reads `.env.local` itself) |
 
 Absolute paths, because kandev runs agents in their own worktrees, without `node_modules`, and the launchd service has no nvm `PATH`. Then **Use in** a repository or agent profile and **Save changes**. If node is upgraded, update the Command path (`which node`).
@@ -64,14 +64,14 @@ Absolute paths, because kandev runs agents in their own worktrees, without `node
 Same definition through the API (`execution_mode: existing_executable`):
 ```json
 {
-  "runtime_name": "jon-finance", "display_name": "Jon Finance", "source": "custom",
+  "runtime_name": "personal-finance", "display_name": "Personal Finance", "source": "custom",
   "execution_mode": "existing_executable", "transport": "stdio",
   "configuration": {
     "command": "/Users/jchen04mac/.nvm/versions/node/v22.18.0/bin/node",
     "args": [
-      "/Users/jchen04mac/Desktop/Jon-fun/finance/node_modules/tsx/dist/cli.mjs",
-      "--tsconfig", "/Users/jchen04mac/Desktop/Jon-fun/finance/tsconfig.json",
-      "/Users/jchen04mac/Desktop/Jon-fun/finance/mcp/server.ts"
+      "/Users/jchen04mac/Desktop/Jon-fun/personal-finance/node_modules/tsx/dist/cli.mjs",
+      "--tsconfig", "/Users/jchen04mac/Desktop/Jon-fun/personal-finance/tsconfig.json",
+      "/Users/jchen04mac/Desktop/Jon-fun/personal-finance/mcp/server.ts"
     ]
   }
 }

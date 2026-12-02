@@ -14,7 +14,7 @@ Decisions made with Jon on 2026-10-04 after the research in `docs/research/`. Ea
 **Open risk:** Discover is migrating to Capital One through 2027; expect to relink once.
 
 ## D3. Stack: TypeScript everywhere on Vercel + Supabase
-**Decision:** Next.js 16 App Router (TypeScript strict, Tailwind v4) on Vercel Hobby. Supabase Free (new dedicated project `jon-finance`, ref `wnwwqpfooftxzxmsjkhn`, us-west-1). Vercel Cron triggers sync and keepalive. shadcn/ui + Recharts v3 + TanStack Table + Geist.
+**Decision:** Next.js 16 App Router (TypeScript strict, Tailwind v4) on Vercel Hobby. Supabase Free (new dedicated project `personal-finance`, ref `wnwwqpfooftxzxmsjkhn`, us-west-1). Vercel Cron triggers sync and keepalive. shadcn/ui + Recharts v3 + TanStack Table + Geist.
 **Alternatives rejected:** Python pipeline (two codebases, needs a machine for cron), Streamlit (UI ceiling too low for the "copy the best apps" goal).
 **Rationale:** Matches `jon-fun` conventions, one deploy, no laptop required for syncs.
 
@@ -35,7 +35,7 @@ Decisions made with Jon on 2026-10-04 after the research in `docs/research/`. Ea
 **Decision:** No email digests, no push. Reports render as pages with history.
 
 ## D8. Hosting names
-**Decision:** GitHub `sfjchen/jon-finance` (private). Vercel project `jon-finance`. Domain `finance.sfjc.dev`.
+**Decision:** GitHub `sfjchen/personal-finance` (private). Vercel project `personal-finance`. Domain `finance.sfjc.dev`.
 
 ## D9. UI direction
 **Decision:** Follow `docs/research/04-ui-design-research.md` "Design decisions" 1 to 15: 240 px sidebar + ⌘K, net-worth hero home, Recharts via shadcn, neutral palette with one indigo accent, Paul Tol muted category colors, Geist + tabular numerals, Stripe/Linear density, Taxable | Roth tabs, which-card matrix with reward-leak KPI, one narrative card with deep links.
@@ -69,7 +69,7 @@ Decisions made with Jon on 2026-10-04 after the research in `docs/research/`. Ea
 **Rejected:** Stooq CSV (now serves a JavaScript bot check to servers), `adjclose` (double counts dividends).
 
 ## D17. Chat through a local MCP server (2026-12-02)
-**Decision:** Chat with the ledger runs through `mcp/server.ts`, a stdio MCP server that Claude Code (`.mcp.json`) and kandev spawn locally, so it uses my Claude subscriptions and no API key. It reads the service-role key from `.env.local` and opens no port. Read tools call the pages' pure analytics with the pages' windows, so chat numbers match the pages. Unlike the read-only plan in D14, 5 write tools may change review data only (category, review and transfer flags, repayment links, person names), never delete, never touch `plaid_items` or Plaid, and log every change to `~/dev/logs/jon-finance-mcp.log`. A model's category is `llm` (matcher weight 1) and a link stays `auto` unless I decided it in the chat.
+**Decision:** Chat with the ledger runs through `mcp/server.ts`, a stdio MCP server that Claude Code (`.mcp.json`) and kandev spawn locally, so it uses my Claude subscriptions and no API key. It reads the service-role key from `.env.local` and opens no port. Read tools call the pages' pure analytics with the pages' windows, so chat numbers match the pages. Unlike the read-only plan in D14, 5 write tools may change review data only (category, review and transfer flags, repayment links, person names), never delete, never touch `plaid_items` or Plaid, and log every change to `~/dev/logs/personal-finance-mcp.log`. A model's category is `llm` (matcher weight 1) and a link stays `auto` unless I decided it in the chat.
 **Also changed:** `pageAll`, `loadMatchTxns` and `loadLinks` moved to `src/lib/load.ts`, and `loadLedger` dropped `server-only`, so tsx can load the same rows the pages do.
 **Rejected:** a hosted HTTP endpoint for claude.ai web and mobile (needs OAuth and a public surface for the service role; possible later step in `docs/MCP.md`), a chat box in the app (D14), an Anthropic API key (pay per token).
 

@@ -2,7 +2,7 @@
 # https://supabase.com/docs/guides/local-development/cli/config
 # A string used to distinguish different Supabase projects on the same host. Defaults to the
 # working directory name when running `supabase init`.
-project_id = "jon-finance"
+project_id = "personal-finance"
 
 [api]
 enabled = true
@@ -149,7 +149,7 @@ enabled = true
 # in emails.
 site_url = "https://finance.sfjc.dev"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["http://localhost:3000/**", "http://127.0.0.1:3000/**", "https://finance.sfjc.dev/**", "https://jon-finance-*.vercel.app/**", "https://jon-finance-*-sfjchen-projects.vercel.app/**"]
+additional_redirect_urls = ["http://localhost:3000/**", "http://127.0.0.1:3000/**", "https://finance.sfjc.dev/**", "https://personal-finance-*.vercel.app/**", "https://personal-finance-*-sfjchen-projects.vercel.app/**"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to the local API URL (http://127.0.0.1:<port>/auth/v1).

@@ -1,5 +1,5 @@
 /**
- * Write tools of the jon-finance MCP server. They change only the app's own data - a transaction's category,
+ * Write tools of the personal-finance MCP server. They change only the app's own data - a transaction's category,
  * review flag and transfer flag, reimbursement links, person names and stock notes - never anything at a bank or
  * brokerage, never `plaid_items`, and never delete a row. Every tool is idempotent (a call that changes nothing writes
  * nothing), refuses to overwrite a decision the owner made unless told to, takes a `reason`, returns the before

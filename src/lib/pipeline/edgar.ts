@@ -6,7 +6,7 @@
  * Never throws: a failure returns an empty list and the page links to EDGAR instead.
  */
 
-const UA = { "User-Agent": "jon-finance personal-app" };
+const UA = { "User-Agent": "personal-finance personal-app" };
 const DAY = 86_400;
 /** The forms kept, with plain names, and the 8-K items worth naming. */
 const NAMES: Record<string, string> = {

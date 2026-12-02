@@ -23,4 +23,4 @@ printf '' | pbcopy
 unset SECRET
 
 echo "Plaid production secret stored locally and in Vercel. Clipboard cleared. Redeploying…"
-vercel redeploy "$(vercel ls jon-finance --prod 2>/dev/null | grep -m1 -o 'https://[^ ]*')" >/dev/null && echo "Redeploy started."
+vercel redeploy "$(vercel ls personal-finance --prod 2>/dev/null | grep -m1 -o 'https://[^ ]*')" >/dev/null && echo "Redeploy started."

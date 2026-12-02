@@ -1,7 +1,7 @@
 /**
  * Local daily backup of the database, since Supabase Free keeps none. Every public table named in
  * `supabase/migrations/*.sql` is read through the service-role client, 1,000 rows a page in primary-key order, and
- * written as 1 gzip JSON file to ~/dev/backups/jon-finance/YYYY-MM-DD.json.gz (file mode 600, directory 700).
+ * written as 1 gzip JSON file to ~/dev/backups/personal-finance/YYYY-MM-DD.json.gz (file mode 600, directory 700).
  * The newest 30 files are kept. Only table names and row counts are printed. The file holds the owner's real
  * transactions, so it never leaves this Mac. `plaid_items.access_token` is stored sealed (AES-256-GCM, see
  * `src/lib/crypto.ts`), so the file holds no usable bank token without TOKEN_ENC_KEY, which it does not contain.
@@ -19,7 +19,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 
 config({ path: ".env.local", quiet: true });
 
-const DIR = join(homedir(), "dev", "backups", "jon-finance");
+const DIR = join(homedir(), "dev", "backups", "personal-finance");
 const KEEP = 30;
 const PAGE = 1000;
 const FILE_RE = /^\d{4}-\d{2}-\d{2}\.json\.gz$/;

@@ -1,5 +1,5 @@
 /**
- * MCP prompts the owner invokes by name (in Claude Code: /mcp__jon-finance__review-payments). Each one is a
+ * MCP prompts the owner invokes by name (in Claude Code: /mcp__personal-finance__review-payments). Each one is a
  * plain instruction that drives the server's tools, and uses the owner's other connectors (a calendar, mail)
  * for context when the session has them, without depending on them.
  */
@@ -22,7 +22,7 @@ export function registerPrompts(server: McpServer): void {
       role: "user",
       content: {
         type: "text",
-        text: `Help me clear my jon-finance payments review queue, ${batch ?? "15"} rows at a time.
+        text: `Help me clear my personal-finance payments review queue, ${batch ?? "15"} rows at a time.
 
 1. Call review_queue with queue "payments", only_p2p true, and that limit. When it is empty, repeat without only_p2p.
 2. For each row gather evidence before deciding:
@@ -55,7 +55,7 @@ Then move to the next batch until the queue is clear or I stop.`,
       role: "user",
       content: {
         type: "text",
-        text: `Give me my monthly money check-in for ${month ?? "the latest month with data"} from jon-finance.
+        text: `Give me my monthly money check-in for ${month ?? "the latest month with data"} from personal-finance.
 
 1. cash_flow${month ? ` with month "${month}"` : ""} and months 6: income, spending, net and savings rate against
    the last 6 months; the categories flagged as drift, with the 2-3 transactions behind each (search_transactions

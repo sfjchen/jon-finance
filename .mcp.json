@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "jon-finance": {
+    "personal-finance": {
       "type": "stdio",
       "command": "npm",
       "args": ["run", "--silent", "mcp"]

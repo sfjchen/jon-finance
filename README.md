@@ -1,4 +1,4 @@
-# jon-finance
+# personal-finance
 
 Private, read-only personal finance insights. Plaid and CSV in, Supabase in the middle, a Next.js dashboard out. Nothing here can move money.
 

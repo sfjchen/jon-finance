@@ -145,7 +145,7 @@
     @apply font-sans;
   }
 }
-/* jon-finance overrides */
+/* personal-finance overrides */
 :root {
   --font-sans: var(--font-source), "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
 }

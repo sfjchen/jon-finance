@@ -49,7 +49,7 @@ export function AppSidebar({ email }: { email: string }) {
         <div className="px-5 py-4 border-b border-sidebar-border">
           <Link href="/" className="flex items-center gap-2 text-[16px] font-semibold tracking-tight">
             <span className="size-5 rounded-sm bg-primary text-primary-foreground text-[11px] font-bold grid place-items-center">$</span>
-            jon-finance
+            personal-finance
           </Link>
           <p className="text-xs text-muted-foreground mt-1 truncate">{email}</p>
         </div>

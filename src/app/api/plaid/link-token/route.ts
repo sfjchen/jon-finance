@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
   const base = {
     user: { client_user_id: "owner" },
-    client_name: "jon-finance",
+    client_name: "personal-finance",
     country_codes: PLAID_COUNTRY_CODES,
     language: "en",
     // OAuth institutions (Chase, WF, US Bank) return here. Must be registered in the Plaid dashboard for production.

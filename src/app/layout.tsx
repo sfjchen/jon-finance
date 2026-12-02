@@ -8,7 +8,7 @@ const source = Source_Sans_3({ variable: "--font-source", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: { default: "jon-finance", template: "%s · jon-finance" },
+  title: { default: "personal-finance", template: "%s · personal-finance" },
   description: "Private personal finance insights",
   robots: { index: false, follow: false },
 };
