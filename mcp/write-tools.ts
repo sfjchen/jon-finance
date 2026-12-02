@@ -59,7 +59,8 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
     description: "Files 1-50 transactions under a category, recorded as a model decision (category_source 'llm', " +
       "your confidence, needs_review false); the matcher learns from it at half the weight of the owner's own " +
       "choices. Rows the owner categorized (category_source 'user') and transfers are skipped unless `force` " +
-      "is true. " +
+      "is true. Set `owner_decided` only when the owner told you: the row is then recorded as their choice " +
+      "(category_source 'user'), which a forced recategorize never rewrites. " +
       "`dry_run` defaults to true when more than 1 item is passed: run once to preview, then again with " +
       "dry_run false. Get valid ids from `categories`.",
     inputSchema: {
@@ -69,11 +70,12 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
         confidence: z.number().min(0).max(1),
       })).min(1).max(50),
       reason: REASON,
+      owner_decided: OWNER.optional(),
       force: z.boolean().default(false).describe("Overwrite a category the owner set"),
       dry_run: z.boolean().optional(),
     },
     annotations: WRITE,
-  }, ({ items, reason, force, dry_run }) => guarded(async () => {
+  }, ({ items, reason, owner_decided, force, dry_run }) => guarded(async () => {
     const dry = dry_run ?? items.length > 1;
     const bad = items.find((i) => !categoryById(i.category_id));
     if (bad) throw new Error(`Unknown category id ${bad.category_id}; see the categories tool`);
@@ -95,8 +97,8 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
         continue;
       }
       const after = {
-        category_id: i.category_id, category_source: "llm" as const, category_confidence: i.confidence,
-        needs_review: false,
+        category_id: i.category_id, category_source: owner_decided ? "user" as const : "llm" as const,
+        category_confidence: owner_decided ? 1 : i.confidence, needs_review: false,
       };
       // A row already filed under this category by the owner keeps their source.
       const patch: TxnPatch = t.category_source === "user" && t.category_id === i.category_id ?

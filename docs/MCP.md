@@ -29,7 +29,7 @@ Write (review data only, idempotent, each takes a `reason`, returns before and a
 
 | Tool | Changes |
 |---|---|
-| `set_category` | 1-50 rows, `category_source = 'llm'`; skips my own (`user`) rows and transfers unless `force`; batches preview by default |
+| `set_category` | 1-50 rows, `category_source = 'llm'` (`'user'` with `owner_decided`, which a forced recategorize keeps); skips my own (`user`) rows and transfers unless `force`; batches preview by default |
 | `mark_transfer` | `is_transfer` on 1 row; clearing an existing transfer needs `force` and sends the row back to review |
 | `review_link` | Confirms or rejects a link; `source = 'user'` only with `owner_decided`, else `auto`; `reasons` stay the matcher's evidence |
 | `link_repayment` | Confirmed link with an amount, capped at what is left on both rows |

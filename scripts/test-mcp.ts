@@ -300,6 +300,14 @@ async function main(): Promise<void> {
   assert.equal(TX.rent.category_source, "llm");
   assert.equal(TX.rent.needs_review, false);
   assert.equal((await call("set_category", one)).changed, 0);
+  // The owner delegating a row records it as their choice, which a forced recategorize never rewrites.
+  const mine = await call("set_category", { ...one, owner_decided: true });
+  assert.equal(mine.changed, 1);
+  assert.equal(TX.rent.category_source, "user");
+  assert.equal(TX.rent.category_confidence, 1);
+  await call("set_category", { ...one, items: [{ ...one.items[0]!, confidence: 0.8 }] });
+  assert.equal(TX.rent.category_source, "user");
+  TX.rent.category_source = "llm"; TX.rent.category_confidence = 0.8;
   const forced = await call("set_category", {
     items: [{ id: TX.owner.id, category_id: "GENERAL_MERCHANDISE", confidence: 0.9 }], reason: "owner said so",
     force: true,
@@ -375,8 +383,8 @@ async function main(): Promise<void> {
 
   // Audit log: one line per real change, no names, descriptions or memos
   const lines = auditLines();
-  assert.equal(lines.length, 7);
-  assert.equal(writes.length, 7);
+  assert.equal(lines.length, 8);
+  assert.equal(writes.length, 8);
   for (const l of lines) {
     const e = JSON.parse(l) as { ts: string; tool: string; id: string; reason: string };
     assert.ok(e.ts && e.tool && e.id && e.reason);
