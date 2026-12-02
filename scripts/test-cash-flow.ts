@@ -73,13 +73,17 @@ assert.equal(b.lines.find((l) => l.id === "RENT")!.pct, null); // no history
 
 // Drift needs both 25% and $25.
 const d = (cur: number, avg: number) => breakdown([
-  fun("2026-10-01", -cur), fun("2026-09-01", -avg * 3),
+  fun("2026-10-01", -cur), fun("2026-09-01", -avg), fun("2026-08-01", -avg), fun("2026-07-01", -avg),
 ], "2026-10").lines[0];
 assert.equal(d(110, 100).flag, false); // +10%
 assert.equal(d(124, 100).flag, false); // +24% and $24
 assert.equal(d(126, 100).flag, true); // +26% and $26
 assert.equal(d(26, 20).flag, false); // +30% but only $6
-assert.equal(d(30, 100).flag, true); // drop of 70%
+assert.equal(d(30, 100).flag, false); // a drop of 70% is not drift
+// 1 month of history averages over that month, not 3.
+const young = breakdown([fun("2026-10-01", -150), fun("2026-09-01", -100)], "2026-10").lines[0];
+assert.equal(young.avg3, 100);
+assert.equal(young.flag, true);
 
 const tr = trend(rows, "2026-10", 12, 2);
 assert.equal(tr.months.length, 12);

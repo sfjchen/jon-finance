@@ -86,19 +86,25 @@ export function monthTotals(rows: CfRow[], m: string) {
   return { income, spending, net, rate: income > 0 ? net / income : null };
 }
 
-/** Completes a line's change, percent, flag and share from its month amount and 3-month sum. */
-function finish(l: CatLine, sum3: number, total: number): CatLine {
-  const avg3 = sum3 / 3, change = l.amount - avg3;
-  const flag = Math.abs(change) > DRIFT_USD && Math.abs(change) > DRIFT_PCT * avg3;
+/**
+ * Completes a line's change, percent, flag and share from its month amount and its sum over the `n` prior months
+ * that have data. Only increases are flagged: spending less than usual needs no attention.
+ */
+function finish(l: CatLine, sum3: number, n: number, total: number): CatLine {
+  const avg3 = sum3 / n, change = l.amount - avg3;
+  const flag = change > DRIFT_USD && change > DRIFT_PCT * avg3;
   return { ...l, avg3, change, pct: avg3 > 0 ? change / avg3 : null, flag, share: total > 0 ? l.amount / total : 0 };
 }
 
 /**
  * Groups month `m` spending by primary category with detailed children, each compared against the
- * average of the 3 months before it. Lines are sorted by amount, largest first.
+ * average of the 3 months before it, counting only months on or after the first row (so 1 month of history
+ * averages over 1, not 3). Lines are sorted by amount, largest first.
  */
 export function breakdown(rows: CfRow[], m: string): { lines: CatLine[]; total: number } {
-  const prev = new Set([1, 2, 3].map((i) => shiftMonth(m, -i)));
+  const first = rows.reduce((a, r) => (r.posted_date < a ? r.posted_date : a), "9999").slice(0, 7);
+  const prev = new Set([1, 2, 3].map((i) => shiftMonth(m, -i)).filter((x) => x >= first));
+  const n = Math.max(1, prev.size);
   type Acc = { id: string | null; name: string; color: string | null; cur: number; old: number };
   const prim = new Map<string, Acc & { kids: Map<string, Acc> }>();
   let total = 0;
@@ -124,7 +130,7 @@ export function breakdown(rows: CfRow[], m: string): { lines: CatLine[]; total: 
       id: a.id, name: a.name, color: a.color, amount: a.cur, avg3: 0, change: 0, pct: null, flag: false,
       share: 0, kids,
     },
-    a.old, total,
+    a.old, n, total,
   );
   const lines = [...prim.values()].map((p) => {
     const kids = [...p.kids.values()];

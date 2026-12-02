@@ -1,5 +1,5 @@
 /**
- * Owner action for the Reports page: asks Gemini for a short summary of one month's facts and stores
+ * Owner action for the Cash flow page: asks Gemini for a short summary of one month's facts and stores
  * it in `analytics_cache` under `report:YYYY-MM`. Runs only when the owner clicks the button.
  */
 "use server";
@@ -35,6 +35,6 @@ export async function writeSummary(month: string): Promise<Result> {
     computed_at: new Date().toISOString(),
   });
   if (error) return { ok: false, error: error.message };
-  revalidatePath("/reports");
+  revalidatePath("/cash-flow");
   return { ok: true, note: `Summary saved for ${facts.label}` };
 }

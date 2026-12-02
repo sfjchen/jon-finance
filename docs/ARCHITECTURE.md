@@ -85,13 +85,13 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 | `/transactions` | Table, filters, inline category picker, review queue. Drill-through target for every other page: `?month=YYYY-MM`, `?category=<id>` (a primary id covers its children, `none` = uncategorized), `?merchant=<merchant_norm>`, `?q=` | done |
 | `/reimbursements` | Review tab: payments to sort and repayments to link, grouped by person or outing, with the evidence rows, 1-click accept, bulk accept with undo, keys j/k/a/r/c, a family switch per person (a `category_rules` row that files their payments as transfers). Owed and Settled tabs: still owed per purchase and per person | done |
 | `/accounts` | Accounts by institution, balances, Link button, CSV upload; a connection that needs attention (sign-in, webhook warning, consent ending within 30 days, sync stopped) shows 1 plain line and a Fix button (update mode, then `/api/plaid/repair` resets and syncs it). The home page's "Anything look off?" card links here with a sync health line | slice |
-| `/cash-flow` | Month KPIs, category breakdown with drift flags, 12-month trend, 50/30/20, largest purchases; every number links to its rows | done (no Sankey, no MAD anomalies) |
+| `/cash-flow` | Month KPIs, on-demand Gemini summary, categories vs last month and 3-month avg ("▲ high" flags), 12-month trend, 50/30/20, top merchants, largest purchases; `[`/`]` switch months; every number links to its rows | done (no Sankey, no MAD anomalies) |
 | `/recurring` | Detected subscriptions and bills, upcoming 14 days, price increases, stopped series | done |
 | `/cards` | Balance, utilization, due dates from Plaid liabilities; which-card matrix; reward leak over 90 days | done (no Discover activation or cap tracking) |
 | `/investments` | All / Taxable / Roth tabs, holdings, gain, allocation, concentration flag, TWR/XIRR vs SPY, recent activity, watchlist, portfolio notes | done (no lots, wash-sale scan) |
 | `/investments/[ticker]` | Live price, my position, chart vs SPY with my trades, risk and return stats, thesis and journal, SEC filings, my transactions | done |
 | `/net-worth` | History from daily snapshots, by-account breakdown, emergency-fund months | done (no contributions-vs-market split, no scenarios) |
-| `/reports` | Monthly report with every number linked to its rows; Gemini summary written only on the button and stored in `analytics_cache`; history | done; chat via the local MCP server (`docs/MCP.md`) |
+| `/reports` | Redirects to `/cash-flow` (summary moved there); chat runs through the local MCP server (`docs/MCP.md`) | merged |
 | `/settings` | Cards config, rules, categories, Plaid item health, data export | slice (minimal) |
 
 ## 5. Scheduled jobs (Vercel Cron, Hobby = daily max)

@@ -1,5 +1,5 @@
 /**
- * Button that asks for a written summary of one month. It is the only thing on the Reports page
+ * Button that asks for a written summary of one month. It is the only thing on the Cash flow page
  * that calls the LLM; nothing is generated when the page loads.
  */
 "use client";
