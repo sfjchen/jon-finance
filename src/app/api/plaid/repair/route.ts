@@ -6,9 +6,9 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedRequest } from "@/lib/auth";
 import { plaidClient } from "@/lib/plaid";
-import { openToken } from "@/lib/crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { syncItem } from "@/lib/pipeline/sync";
+import { repairItem } from "@/lib/pipeline/repair";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -24,13 +24,7 @@ export async function POST(req: Request) {
       .maybeSingle();
   if (!stored) return NextResponse.json({ error: "item not found" }, { status: 404 });
   try {
-    const { data } = await plaidClient().itemGet({ access_token: openToken(stored.access_token) });
-    const { data: item, error } = await db.from("plaid_items")
-        .update({ status: "active", error_code: null, error_message: null,
-          consent_expires_at: data.item.consent_expiration_time ?? null })
-        .eq("id", stored.id).select("*").single();
-    if (error || !item) throw error ?? new Error("item update failed");
-    const result = await syncItem(db, item, "manual");
+    const result = await repairItem(db, stored, plaidClient(), (d, item) => syncItem(d, item, "manual"));
     return NextResponse.json({ ok: !result.error, error: result.error });
   } catch (e: unknown) {
     const err = e as { response?: { data?: { error_message?: string } }; message?: string };

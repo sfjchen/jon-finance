@@ -1,13 +1,12 @@
 import "server-only";
 
-import type { AccountBase, Transaction as PlaidTransaction, Holding, Security, InvestmentTransaction, CreditCardLiability } from "plaid";
+import type { AccountBase, Holding, Security, InvestmentTransaction, CreditCardLiability } from "plaid";
 import { plaidClient } from "@/lib/plaid";
 import type { AdminClient } from "@/lib/supabase/admin";
-import { normalizeMerchant } from "@/lib/pipeline/normalize";
+import { syncTransactions } from "@/lib/pipeline/sync-transactions";
 import { categorizePending, loadLearning, type Learning } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
-import { walletLine } from "@/lib/reimbursements/match";
 import { reconcileOverlap } from "@/lib/importers/run";
 import { guessCardId } from "@/lib/analytics/rewards";
 import { isoDate } from "@/lib/format";
@@ -110,110 +109,6 @@ export async function upsertAccounts(db: AdminClient, item: Item, accounts: Acco
     if (sErr) throw sErr;
   }
   return map;
-}
-
-/**
- * Builds a ledger row from a Plaid transaction. On a wallet Item (Venmo, PayPal, Cash App) a payment
- * between people keeps its original line, `Jane Doe "memo"`, and takes the person as its merchant:
- * Plaid's cleaned name is often just "Venmo", and its merchant is a guess from the memo.
- */
-function toTxnRow(t: PlaidTransaction, accountId: string, wallet: boolean): TablesInsert<"transactions"> {
-  const line = wallet ? walletLine(t.original_description ?? "") : null;
-  const merchantNorm = line ? normalizeMerchant(line.person) : normalizeMerchant(t.name, t.merchant_name);
-  return {
-    account_id: accountId,
-    source: "plaid",
-    source_id: t.transaction_id,
-    posted_date: t.date,
-    authorized_date: t.authorized_date ?? null,
-    amount: -Number(t.amount), // Plaid: positive = outflow. Ours: negative = outflow.
-    currency: t.iso_currency_code ?? "USD",
-    raw_description: line ? t.original_description!.trim() : t.name,
-    merchant_raw: line ? line.person : t.merchant_name ?? null,
-    merchant_norm: merchantNorm,
-    plaid_pfc_primary: t.personal_finance_category?.primary ?? null,
-    plaid_pfc_detailed: t.personal_finance_category?.detailed ?? null,
-    plaid_pfc_confidence: t.personal_finance_category?.confidence_level ?? null,
-    payment_channel: t.payment_channel ?? null,
-    pending: t.pending,
-    pending_source_id: t.pending_transaction_id ?? null,
-    logo_url: t.logo_url ?? null,
-    website: t.website ?? null,
-    location: t.location ? (t.location as unknown as Json) : null,
-    raw: t as unknown as Json,
-  };
-}
-
-/**
- * Pulls every change since the stored cursor and applies it once the update is complete. Following Plaid's rule,
- * the loop keeps the cursor it started from: when Plaid reports TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION, the
- * whole loop restarts from that cursor (at most 3 times). Pages are only collected in memory while paging, since a
- * row written from an abandoned pass (a pending charge that posts meanwhile) may never be named as removed by the
- * restarted pass. When `has_more` is false the rows are upserted on `(account_id, source_id)`, the removals deleted
- * and only then the cursor saved. A run cut off by the 300-second limit before that saves nothing and the next run
- * pulls the same changes again; 2 years of history is a few thousand rows, small enough to hold.
- */
-async function syncTransactions(db: AdminClient, item: Item, accountMap: Map<string, string>) {
-  const plaid = plaidClient();
-  const wallet = /venmo|paypal|cash ?app/i.test(item.institution_name ?? "");
-  const startCursor = item.transactions_cursor ?? undefined;
-
-  for (let attempt = 1; ; attempt++) {
-    let cursor = startCursor;
-    const changed = new Map<string, PlaidTransaction>(), gone = new Set<string>();
-    let added = 0, modified = 0, hasMore = true;
-    try {
-      while (hasMore) {
-        const { data } = await plaid.transactionsSync({
-          access_token: item.access_token,
-          cursor,
-          count: 500,
-          options: { include_personal_finance_category: true, include_original_description: true },
-        });
-
-        // Accounts may appear mid-stream (new accounts on the item).
-        for (const a of data.accounts) if (!accountMap.has(a.account_id)) {
-          const m = await upsertAccounts(db, item, [a as unknown as AccountBase]);
-          for (const [k, v] of m) accountMap.set(k, v);
-        }
-        for (const t of [...data.added, ...data.modified]) {
-          changed.set(t.transaction_id, t);
-          gone.delete(t.transaction_id);
-        }
-        for (const r of data.removed) {
-          changed.delete(r.transaction_id);
-          gone.add(r.transaction_id);
-        }
-        added += data.added.length;
-        modified += data.modified.length;
-        cursor = data.next_cursor;
-        hasMore = data.has_more;
-      }
-    } catch (e: unknown) {
-      const code = (e as { response?: { data?: { error_code?: string } } }).response?.data?.error_code;
-      if (code !== "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" || attempt >= 3) throw e;
-      continue;
-    }
-
-    const rows = [...changed.values()].filter((t) => accountMap.has(t.account_id));
-    const upserts = rows.map((t) => toTxnRow(t, accountMap.get(t.account_id)!, wallet));
-    for (let i = 0; i < upserts.length; i += 200) {
-      const { error } = await db.from("transactions").upsert(upserts.slice(i, i + 200),
-        { onConflict: "account_id,source_id" });
-      if (error) throw error;
-    }
-    // Chunks of 100 ids keep the delete's URL short.
-    const ids = [...gone];
-    for (let i = 0; i < ids.length; i += 100) {
-      const { error } = await db.from("transactions").delete().in("source_id", ids.slice(i, i + 100))
-          .eq("source", "plaid");
-      if (error) throw error;
-    }
-    const { error } = await db.from("plaid_items").update({ transactions_cursor: cursor ?? null }).eq("id", item.id);
-    if (error) throw error;
-    const earliest = rows.reduce<string | null>((m, t) => (!m || t.date < m ? t.date : m), null);
-    return { added, modified, removed: ids.length, earliest };
-  }
 }
 
 async function upsertSecurities(db: AdminClient, securities: Security[]): Promise<Map<string, string>> {
@@ -417,7 +312,7 @@ export async function syncItem(
     let tx = await withLock(db, `sync_lock:${item.id}`, ITEM_WAIT_MS, async () => {
       const { data: fresh } = await db.from("plaid_items").select("transactions_cursor").eq("id", item.id).single();
       if (fresh) item.transactions_cursor = fresh.transactions_cursor;
-      return syncTransactions(db, item, accountMap);
+      return syncTransactions(db, item, accountMap, plaidClient(), (a) => upsertAccounts(db, item, a));
     });
     if (!tx) {
       notes.push("transactions skipped: another sync of this bank was running");

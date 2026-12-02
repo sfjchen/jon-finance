@@ -8,7 +8,7 @@
 import { requireOwner } from "@/lib/auth";
 import { money, moneyCompact, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { itemHealth } from "@/lib/item-health";
+import { itemChip } from "@/lib/item-health";
 import { Section } from "@/components/section";
 import { PlaidLinkButton } from "./plaid-link-button";
 import { SyncButton } from "./sync-button";
@@ -59,7 +59,7 @@ export default async function AccountsPage() {
   const linked = (items ?? []).flatMap((i) => (i.institution_id && i.status !== "removed" ? [i.institution_id] : []));
   const itemById = new Map((items ?? []).map((i) => [i.id, i]));
   const cardName = new Map((cards ?? []).map((c) => [c.id, c.name]));
-  const health = new Map((items ?? []).map((i) => [i.id, itemHealth(i)]));
+  const chips = new Map((items ?? []).map((i) => [i.id, itemChip(i, syncing.has(i.id))]));
   const all = accounts ?? [];
   const groups = GROUPS
       .map((g) => ({ ...g, rows: all.filter((a) => (g.kinds as readonly string[]).includes(a.kind)) }))
@@ -95,8 +95,7 @@ export default async function AccountsPage() {
       {(items ?? []).length ? (
         <ul className="flex flex-wrap gap-1.5">
           {(items ?? []).map((item) => {
-            const state = syncing.has(item.id) ? "syncing" : item.status === "active" ? "ok" : "broken";
-            const fix = state !== "syncing" && health.get(item.id)?.fixable;
+            const { state, label, fix } = chips.get(item.id)!;
             return (
               <li
                 key={item.id}
@@ -115,8 +114,7 @@ export default async function AccountsPage() {
                   )}
                 >
                   <span className={cn("size-1.5 rounded-full", DOT[state])} />
-                  {state === "ok" ? (item.last_synced_at ? shortDate(item.last_synced_at) : "new") :
-                      state === "syncing" ? "syncing" : item.status.replace("_", " ")}
+                  {label}
                 </span>
                 {fix ? <PlaidLinkButton itemId={item.item_id} label="Fix" /> : null}
               </li>
@@ -124,10 +122,10 @@ export default async function AccountsPage() {
           })}
         </ul>
       ) : null}
-      {(items ?? []).some((i) => health.get(i.id)) ? (
+      {(items ?? []).some((i) => chips.get(i.id)?.health) ? (
         <ul className="space-y-0.5 text-xs">
           {(items ?? []).flatMap((i) => {
-            const h = health.get(i.id);
+            const h = chips.get(i.id)?.health;
             return h ? [(
               <li key={i.id} className={i.status === "active" ? "text-muted-foreground" : "text-destructive"}>
                 <span className="font-medium">{i.institution_name ?? "Institution"}</span> - {h.text}

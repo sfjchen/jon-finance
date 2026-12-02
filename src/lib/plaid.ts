@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Configuration, PlaidApi, PlaidEnvironments, Products, CountryCode } from "plaid";
+import { Configuration, PlaidApi, PlaidEnvironments } from "plaid";
 
 export type PlaidEnv = "sandbox" | "production";
 
@@ -29,7 +29,5 @@ export function plaidClient(): PlaidApi {
   return cached;
 }
 
-/** Read-only products only. Never add auth, transfer, or payment_initiation. */
-export const PLAID_PRODUCTS: Products[] = [Products.Transactions];
-export const PLAID_OPTIONAL_PRODUCTS: Products[] = [Products.Investments, Products.Liabilities];
-export const PLAID_COUNTRY_CODES: CountryCode[] = [CountryCode.Us];
+/** The country list also opens new Links in `@/lib/link-token`, where the read-only product list lives. */
+export { PLAID_COUNTRY_CODES } from "@/lib/link-token";

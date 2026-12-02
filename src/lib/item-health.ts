@@ -3,7 +3,7 @@
  * that runs out within 30 days, or a sync that stopped. The Accounts page shows the text next to the bank's chip
  * with its Fix button, and the Home page counts the connections that need attention.
  */
-import { longDate } from "@/lib/format";
+import { longDate, shortDate } from "@/lib/format";
 
 export interface ItemHealthRow {
   status: string;
@@ -46,4 +46,16 @@ export function itemHealth(i: ItemHealthRow, now = Date.now()): { text: string; 
   const synced = i.last_synced_at ? Date.parse(i.last_synced_at) : NaN;
   if (now - synced > 3 * DAY_MS) return { text: `Not synced since ${longDate(new Date(synced))}.`, fixable: false };
   return null;
+}
+
+/**
+ * Returns what the Accounts page shows for 1 connection: the chip's state and its word next to the dot, the health
+ * line under the chips, and whether the chip offers Fix (never while a sync is running).
+ */
+export function itemChip(i: ItemHealthRow, syncing: boolean, now = Date.now()) {
+  const health = itemHealth(i, now);
+  const state = syncing ? "syncing" : i.status === "active" ? "ok" : "broken";
+  const label = state === "ok" ? (i.last_synced_at ? shortDate(i.last_synced_at) : "new") :
+    state === "syncing" ? "syncing" : i.status.replace("_", " ");
+  return { state, label, health, fix: state !== "syncing" && !!health?.fixable } as const;
 }
