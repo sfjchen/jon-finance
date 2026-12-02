@@ -4,12 +4,13 @@
  */
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts";
 import {
   ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig,
 } from "@/components/ui/chart";
 import { cn } from "@/lib/utils";
+import { useKeys } from "@/lib/use-keys";
 import { money, percentDelta, shortDate, monthLabel } from "@/lib/format";
 import { addDays } from "@/lib/analytics/returns";
 import { chartSeries, type Closes, type Trade } from "@/lib/analytics/stock";
@@ -29,16 +30,11 @@ export function PriceChart(
     return chartSeries(closes, bench, start, trades);
   }, [range, end, closes, bench, trades]);
 
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (e.metaKey || e.ctrlKey || e.altKey || t?.closest("input, textarea, select, [contenteditable]")) return;
-      const r = RANGES[Number(e.key) - 1];
-      if (r) setRange(r[0]);
-    };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, []);
+  useKeys((k) => {
+    const r = RANGES[Number(k) - 1];
+    if (r) setRange(r[0]);
+    return !!r;
+  });
 
   if (closes.length < 2) {
     return <p className="px-4 py-10 text-center text-sm text-muted-foreground">No stored closes for {ticker} yet.</p>;

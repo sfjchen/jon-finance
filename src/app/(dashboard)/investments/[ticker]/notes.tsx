@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { useKeys } from "@/lib/use-keys";
 import { isoDate, longDate } from "@/lib/format";
 import type { Note, Stance } from "@/lib/analytics/stock";
 import { deleteNote, saveNote } from "./actions";
@@ -40,15 +41,10 @@ export function Notes({ ticker, notes }: { ticker: string | null; notes: Note[] 
   const title = useRef<HTMLInputElement>(null);
   const blank = (): Draft => ({ stance: ticker ? notes[0]?.stance ?? "watch" : null, title: "", body: "", as_of: isoDate() });
 
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (e.key !== "n" || e.metaKey || e.ctrlKey || t?.closest("input, textarea, select, [contenteditable]")) return;
-      e.preventDefault();
-      setDraft((d) => d ?? blank());
-    };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
+  useKeys((k) => {
+    if (k !== "n") return false;
+    setDraft((d) => d ?? blank());
+    return true;
   });
   useEffect(() => {
     if (draft && !draft.id) title.current?.focus();

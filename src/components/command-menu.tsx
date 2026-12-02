@@ -16,13 +16,9 @@ import {
 import { NAV } from "@/components/app-sidebar";
 import { syncAll } from "@/app/(dashboard)/accounts/sync-button";
 import { listTickers } from "@/app/(dashboard)/investments/[ticker]/actions";
+import { taken } from "@/lib/use-keys";
 
 const TICKER = /^[A-Za-z][A-Za-z0-9.-]{0,9}$/;
-
-/** True when the key event comes from a field that takes typing, where shortcuts must stay out of the way. */
-const typing = (e: KeyboardEvent) =>
-  e.metaKey || e.ctrlKey || e.altKey ||
-    !!(e.target as HTMLElement | null)?.closest("input, textarea, select, [contenteditable], [role=dialog]");
 
 /** Renders the palette and installs the global shortcuts. */
 export function CommandMenu() {
@@ -40,7 +36,7 @@ export function CommandMenu() {
         setOpen((o) => !o);
         return;
       }
-      if (typing(e)) return;
+      if (taken(e)) return;
       if (e.key === "?") {
         e.preventDefault();
         setOpen(true);
@@ -48,11 +44,14 @@ export function CommandMenu() {
       else if (Date.now() - pendingG.current < 1000) {
         const page = NAV.find((n) => n.key === e.key);
         pendingG.current = 0;
+        // Marks the key handled so page shortcuts (n = new note) skip it.
+        e.preventDefault();
         if (page) router.push(page.href);
       }
     };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
+    // Capture runs before the pages' own listeners on window.
+    window.addEventListener("keydown", on, true);
+    return () => window.removeEventListener("keydown", on, true);
   }, [router]);
 
   useEffect(() => {
