@@ -1,7 +1,7 @@
 /**
  * Reimbursement summaries: turns transactions, repayment links and the owner's shared-expense settings
  * into what the Reimbursements page shows - received and outstanding per purchase and per person, the
- * review queue, and repayments nothing is linked to yet. Pure functions, shared by the page and the tests.
+ * review queue, and repayments with money not yet linked to a purchase. Pure functions, shared by the page and the tests.
  */
 import { p2pOf, personKey, rankExpenses, splitOf, type MatchTxn, type Scored } from "./match";
 
@@ -58,6 +58,8 @@ export interface ExpenseSummary {
 
 export interface Unmatched {
   repayment: MatchTxn;
+  /** What is left of the deposit after confirmed links. */
+  remaining: number;
   person: string;
   memo: string;
   candidates: Array<Scored & { expense: MatchTxn }>;
@@ -132,7 +134,11 @@ export function summarize(
           0 : cents(Math.max(0, line.expected - line.received));
       assigned += line.outstanding;
     }
-    if (outstanding - assigned > 0.005) {
+    // Shares can add up to more than is still owed (someone outside the shares paid, or one person
+    // overpaid), so the lines are scaled down to the purchase's outstanding amount.
+    if (assigned - outstanding > 0.005) {
+      for (const line of lines.values()) line.outstanding = cents(line.outstanding * outstanding / assigned);
+    } else if (outstanding - assigned > 0.005) {
       const rest = cents(outstanding - assigned);
       lines.set("", { key: "", person: "Unassigned", expected: null, received: 0, outstanding: rest });
     }
@@ -157,17 +163,22 @@ export function summarize(
     }
   }
 
-  const taken = new Set(views.map((v) => v.repayment_id));
+  const applied = new Map<string, number>(), inReview = new Set<string>();
+  for (const v of views) {
+    if (v.status === "suggested") inReview.add(v.repayment_id);
+    else applied.set(v.repayment_id, (applied.get(v.repayment_id) ?? 0) + v.amount);
+  }
   const unmatched: Unmatched[] = [];
   for (const r of txns) {
     const p = p2pOf(r);
     const cashOut = !p && !r.is_transfer && r.account_kind === "depository" &&
         /\b(venmo|paypal|cash app)\b/i.test(r.raw_description);
-    if (r.amount <= 0 || taken.has(r.id) || !(p || cashOut)) continue;
+    const remaining = cents(r.amount - (applied.get(r.id) ?? 0));
+    if (remaining < 0.01 || inReview.has(r.id) || !(p || cashOut)) continue;
     const candidates = rankExpenses(r, txns, undefined, true).slice(0, 6)
       .map((c) => ({ ...c, expense: byId.get(c.expense_id)! }));
     const person = p ? named(p.person).person : "Wallet cash-out";
-    unmatched.push({ repayment: r, person, memo: p?.memo ?? "", candidates });
+    unmatched.push({ repayment: r, remaining, person, memo: p?.memo ?? "", candidates });
   }
 
   expenses.sort((a, b) => b.expense.posted_date.localeCompare(a.expense.posted_date));

@@ -132,7 +132,7 @@ function LinkPicker({ u, run }: { u: Unmatched; run: Run }) {
         ) : null}
         <ul className="divide-y divide-border">
           {u.candidates.map((c) => {
-            const amount = amounts[c.expense_id] ?? String(Math.min(u.repayment.amount, -c.expense.amount));
+            const amount = amounts[c.expense_id] ?? String(Math.min(u.remaining, -c.expense.amount));
             const link = () => run(() => linkRepayment({
               repaymentId: u.repayment.id, expenseId: c.expense_id, amount: Number(amount),
             }));
@@ -317,7 +317,7 @@ export function ReimbursementsView({ summary }: { summary: Summary }) {
                   <TableCell className="max-w-[240px]">
                     <TxnCell t={u.repayment} name={u.person} sub={u.memo || u.repayment.institution} />
                   </TableCell>
-                  <TableCell className="text-right"><Amount value={u.repayment.amount} /></TableCell>
+                  <TableCell className="text-right"><Amount value={u.remaining} /></TableCell>
                   <TableCell className="text-right"><LinkPicker u={u} run={run} /></TableCell>
                 </TableRow>
               ))}

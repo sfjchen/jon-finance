@@ -62,8 +62,9 @@ export async function loadLinks(db: Db): Promise<LinkRow[]> {
 }
 
 /**
- * Matches P2P repayments to purchases for everything posted since `sinceDate`, looking back one match
- * window further for the purchases. Pending auto suggestions for the repayments in range are replaced;
+ * Matches P2P repayments posted since `sinceDate` (less the 5 days a repayment may lead its purchase),
+ * loading one full match window before that for the purchases, so every repayment in range sees all of
+ * its candidates. Pending auto suggestions for the repayments in range are replaced;
  * confirmed and rejected links are left alone. A failure is logged and returned, never thrown, so a
  * matching problem cannot fail a bank sync or an import.
  */
@@ -71,12 +72,15 @@ export async function detectReimbursements(
   db: Db, sinceDate: string,
 ): Promise<{ suggested: number; confirmed: number; error?: string }> {
   try {
-    const back = (MATCH_DEFAULTS.afterDays + MATCH_DEFAULTS.beforeDays) * 86_400_000;
-    const from = new Date(Date.parse(sinceDate + "T00:00:00Z") - back).toISOString().slice(0, 10);
+    const daysBefore = (n: number) => new Date(Date.parse(sinceDate + "T00:00:00Z") - n * 86_400_000)
+      .toISOString().slice(0, 10);
+    // Repayments are rematched from `beforeDays` earlier, since their purchase may have posted after them.
+    const cut = daysBefore(MATCH_DEFAULTS.beforeDays);
+    const from = daysBefore(MATCH_DEFAULTS.beforeDays + MATCH_DEFAULTS.afterDays);
     const [txns, links] = await Promise.all([loadMatchTxns(db, from), loadLinks(db)]);
-    const proposed = matchReimbursements(txns, links);
+    const proposed = matchReimbursements(txns, links, MATCH_DEFAULTS, cut);
 
-    const inflows = txns.filter((t) => t.amount > 0 && p2pOf(t)).map((t) => t.id);
+    const inflows = txns.filter((t) => t.amount > 0 && t.posted_date >= cut && p2pOf(t)).map((t) => t.id);
     for (let i = 0; i < inflows.length; i += 100) {
       const { error } = await db.from("reimbursement_links").delete()
         .eq("status", "suggested").eq("source", "auto").in("repayment_id", inflows.slice(i, i + 100));

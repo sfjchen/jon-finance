@@ -216,10 +216,12 @@ export interface ProposedLink {
  * people raise each other's score. Links are assigned best score first and never exceed what is left of
  * the purchase. A link is auto-confirmed only when the memo names the merchant, the score reaches
  * `autoConfirm`, the runner-up purchase is `margin` behind and the repayment applies in full. Anything
- * else at `suggest` or above waits for review.
+ * else at `suggest` or above waits for review. Only repayments posted on or after `since` get a proposal;
+ * older rows serve as purchase candidates, so a rerun over a short window never rematches an old repayment
+ * against a partial list of purchases.
  */
 export function matchReimbursements(
-  txns: MatchTxn[], existing: ExistingLink[], o: MatchOptions = MATCH_DEFAULTS,
+  txns: MatchTxn[], existing: ExistingLink[], o: MatchOptions = MATCH_DEFAULTS, since = "",
 ): ProposedLink[] {
   const linked = new Set<string>(), left = new Map<string, number>();
   for (const t of txns) if (t.amount < 0) left.set(t.id, -t.amount);
@@ -232,7 +234,7 @@ export function matchReimbursements(
   const byId = new Map(txns.map((t) => [t.id, t]));
   const ranks = new Map<string, Scored[]>(), peers = new Map<string, Set<string>>();
   for (const r of txns) {
-    if (r.amount <= 0 || linked.has(r.id) || !p2pOf(r)) continue;
+    if (r.amount <= 0 || r.posted_date < since || linked.has(r.id) || !p2pOf(r)) continue;
     const list = rankExpenses(r, txns, o);
     if (!list.length) continue;
     ranks.set(r.id, list);

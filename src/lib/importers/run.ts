@@ -164,7 +164,7 @@ export async function runImport(db: AdminClient, req: ImportRequest): Promise<Im
 
   // ---- Post-processing -------------------------------------------------------
   if (parsed.transactions.length) {
-    result.superseded = await reconcileOverlap(db, accountId);
+    result.superseded = await reconcileOverlap(db, accountId, result.warnings);
     const since = parsed.dateRange?.from ?? new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
     result.transfers = (await detectTransfers(db, since)).paired;
     result.categorized = (await categorizePending(db)).categorized;
@@ -206,9 +206,10 @@ async function ensureSecurities(db: AdminClient, items: Array<{ ticker: string; 
 /**
  * When an account has both Plaid and CSV rows, mark CSV rows that match a Plaid row
  * (same amount, posted within ±3 days) as superseded so analytics count each transaction once.
- * Reimbursement links on a superseded row move to the Plaid row, so confirmed links survive the swap.
+ * Reimbursement links on a superseded row move to the Plaid row, so confirmed links survive the swap;
+ * a move that fails is reported in `warnings`, because the link stops counting until it is relinked.
  */
-export async function reconcileOverlap(db: AdminClient, accountId: string): Promise<number> {
+export async function reconcileOverlap(db: AdminClient, accountId: string, warnings: string[]): Promise<number> {
   const { data: plaidRows } = await db.from("transactions").select("id, posted_date, amount").eq("account_id", accountId).eq("source", "plaid").eq("pending", false);
   if (!plaidRows || plaidRows.length === 0) return 0;
   const { data: csvRows } = await db.from("transactions").select("id, posted_date, amount").eq("account_id", accountId).eq("source", "csv").is("superseded_by", null);
@@ -233,9 +234,14 @@ export async function reconcileOverlap(db: AdminClient, accountId: string): Prom
     if (best) {
       best.used = true;
       await db.from("transactions").update({ superseded_by: best.id }).eq("id", c.id);
-      await db.from("reimbursement_links").update({ expense_id: best.id }).eq("expense_id", c.id);
-      await db.from("reimbursement_links").update({ repayment_id: best.id }).eq("repayment_id", c.id);
-      await db.from("shared_expenses").update({ transaction_id: best.id }).eq("transaction_id", c.id);
+      const moves = await Promise.all([
+        db.from("reimbursement_links").update({ expense_id: best.id }).eq("expense_id", c.id),
+        db.from("reimbursement_links").update({ repayment_id: best.id }).eq("repayment_id", c.id),
+        db.from("shared_expenses").update({ transaction_id: best.id }).eq("transaction_id", c.id),
+      ]);
+      for (const { error } of moves) {
+        if (error) warnings.push(`Reimbursement data on a superseded ${c.posted_date} row did not move: ${error.message}`);
+      }
       count += 1;
     }
   }

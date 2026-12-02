@@ -138,6 +138,10 @@ assert.deepEqual(
   [row("ZELLE FROM DAVID PARK ON 09/13").id, row("ZELLE FROM DAVID PARK ON 10/03").id, row("tickets").id].sort(),
 );
 
+// A rerun over a short window (a daily sync) leaves older repayments and their suggestions alone.
+const recent = matchReimbursements(txns, links, undefined, "2026-10-05");
+assert.deepEqual(recent.map((l) => l.repayment_id), [row("tickets").id]);
+
 // ---- Summary: owed per purchase and per person, net cost -----------------------------------------
 const base = summarize(txns, links, []);
 const of = (s: typeof base, needle: string) => s.expenses.find((e) => e.expense.id === row(needle).id)!;
@@ -169,6 +173,18 @@ assert.equal(sam.received, 842.06, "Venmo 'Sam Lee' and Zelle 'LEE SAM' roll up 
 assert.equal(sam.outstanding, 200);
 assert.equal(s.people.find((p) => p.person === "Unassigned")!.outstanding, 850);
 assert.equal(-of(s, "NOPA").expense.amount - of(s, "NOPA").received, 100, "net cost of the $200 dinner so far");
+
+// A deposit applied in part stays linkable for the rest, and per-person lines never exceed the purchase.
+const partLink: LinkRow = {
+  id: "part", expense_id: row("TACOLICIOUS").id, repayment_id: row("lunch 🍔").id, amount: 10, status: "confirmed",
+  source: "user", score: null, reasons: [],
+};
+const part = summarize(txns, [...links.filter((l) => l.repayment_id !== row("lunch 🍔").id), partLink], [
+  { transaction_id: row("TACOLICIOUS").id, expected_back: null, shares: [{ person: "Maya Patel", amount: 15 }], written_off: false },
+]);
+assert.equal(part.unmatched.find((u) => u.repayment.id === row("lunch 🍔").id)!.remaining, 5);
+assert.equal(of(part, "TACOLICIOUS").outstanding, 5, "Sam paid 10 of the 15 expected");
+assert.equal(of(part, "TACOLICIOUS").people.reduce((a, p) => a + p.outstanding, 0), 5, "lines add up to the headline");
 
 console.table(s.expenses.map((e) => ({
   purchase: e.expense.merchant_norm, paid: -e.expense.amount, paid_back: e.received, still_owed: e.outstanding,

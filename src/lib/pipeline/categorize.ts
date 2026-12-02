@@ -10,7 +10,7 @@ import type { Tables } from "@/types/database";
 type Txn = Pick<
   Tables<"transactions">,
   "id" | "account_id" | "amount" | "raw_description" | "merchant_raw" | "merchant_norm" | "merchant_id" |
-  "category_id" | "category_source" | "plaid_pfc_primary" | "plaid_pfc_detailed" | "plaid_pfc_confidence" | "is_transfer" | "raw"
+  "category_id" | "category_source" | "plaid_pfc_primary" | "plaid_pfc_detailed" | "plaid_pfc_confidence" | "is_transfer" | "needs_review" | "raw"
 >;
 type Rule = Tables<"category_rules">;
 type Merchant = Pick<Tables<"merchants">, "id" | "normalized_name" | "display_name" | "category_id" | "source" | "confidence" | "locked">;
@@ -33,13 +33,13 @@ function ruleMatches(rule: Rule, t: Txn): boolean {
 
 /**
  * Categorize every transaction whose category_source is 'none' (or all when `force`).
- * Order: user-locked merchant → person-to-person → rule → merchant cache → Plaid PFC (high confidence) → LLM → review.
+ * Order: user-locked merchant → rule → person-to-person → merchant cache → Plaid PFC (high confidence) → LLM → review.
  * Person-to-person rows (Venmo, Zelle) stop at their own step: a friend's name is not a merchant and never goes to the LLM.
  */
 export async function categorizePending(db: AdminClient, opts: { force?: boolean } = {}) {
   const query = db
     .from("transactions")
-    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, raw")
+    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw")
     .is("superseded_by", null)
     .order("posted_date", { ascending: false })
     .limit(2000);
@@ -74,20 +74,7 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       updates.push({ id: t.id, category_id: m.category_id, category_source: "user", category_confidence: 1, merchant_id: m.id, needs_review: false });
       continue;
     }
-    // 2. person-to-person: an inflow is not income (a confirmed reimbursement link nets it against the purchase),
-    //    an outflow takes its category from the memo, else waits in the review queue.
-    const acct = accountById.get(t.account_id);
-    const p = p2pOf({ ...t, institution: acct?.institution_name ?? "", account_kind: acct?.kind ?? "other" });
-    if (p) {
-      const cat = Number(t.amount) > 0 ? "TRANSFER_IN_OTHER_TRANSFER_IN" : memoCategory(p.memo);
-      updates.push({
-        id: t.id, category_id: cat, category_source: cat ? "rule" : "none", category_confidence: cat ? 0.7 : null,
-        merchant_id: m?.id ?? null, needs_review: !cat,
-      });
-      continue;
-    }
-
-    // 3. rules
+    // 2. rules
     const rule = (rules ?? []).find((r) => ruleMatches(r, t));
     if (rule) {
       ruleHits.set(rule.id, (ruleHits.get(rule.id) ?? 0) + 1);
@@ -97,6 +84,20 @@ export async function categorizePending(db: AdminClient, opts: { force?: boolean
       });
       continue;
     }
+    // 3. person-to-person: an inflow is not income (a confirmed reimbursement link nets it against the purchase),
+    //    an outflow takes its category from the memo, else waits in the review queue.
+    const acct = accountById.get(t.account_id);
+    const p = p2pOf({ ...t, institution: acct?.institution_name ?? "", account_kind: acct?.kind ?? "other" });
+    if (p) {
+      const cat = Number(t.amount) > 0 ? "TRANSFER_IN_OTHER_TRANSFER_IN" : memoCategory(p.memo);
+      if (!cat && t.needs_review) continue; // already waiting for the owner, nothing to rewrite
+      updates.push({
+        id: t.id, category_id: cat, category_source: cat ? "rule" : "none", category_confidence: cat ? 0.7 : null,
+        merchant_id: m?.id ?? null, needs_review: !cat,
+      });
+      continue;
+    }
+
     // 4. merchant cache
     if (m?.category_id && m.source !== "none") {
       const conf = Number(m.confidence ?? 0.8);
