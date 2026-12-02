@@ -43,8 +43,8 @@ interface Account { id: string; name: string; institution_name: string; mask: st
 
 const PAGE = 100;
 
-export function TransactionsTable({ rows, categories, accounts, reviewOnly }: { rows: TxnRow[]; categories: Category[]; accounts: Account[]; reviewOnly: boolean }) {
-  const [search, setSearch] = useState("");
+export function TransactionsTable({ rows, categories, accounts, reviewOnly, initialQ = "" }: { rows: TxnRow[]; categories: Category[]; accounts: Account[]; reviewOnly: boolean; initialQ?: string }) {
+  const [search, setSearch] = useState(initialQ);
   const [accountId, setAccountId] = useState<string>("all");
   const [primary, setPrimary] = useState<string>("all");
   const [showTransfers, setShowTransfers] = useState(false);

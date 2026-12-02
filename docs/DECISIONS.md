@@ -54,3 +54,13 @@ Decisions made with Jon on 2026-10-04 after the research in `docs/research/`. Ea
 **Also changed:** the blanket rule that filed every Zelle line as a transfer is gone. Zelle and Venmo payments to people are real spending, categorized from the memo or in the review queue, and person-to-person rows no longer reach Gemini (a friend's name is not a merchant). Monthly spending is signed, so merchant refunds reduce it.
 **Alternatives rejected:** recategorizing the repayment into the purchase's category by hand (Monarch, Copilot, Tiller: nets in the wrong month, no owed tracking); a Reimbursements holding category (YNAB: no per-person balance); auto-confirming on amount and date alone (a round $20 fits half of any $40 purchase); inferring what is owed from one repayment (a $10 payment on a $60 bill would invent $50 of debt).
 **Open risk:** thresholds are tuned on fixtures, since no real Venmo or Zelle rows are imported yet. Re-check after the first real import, especially how Plaid labels Venmo rows.
+
+## D14. What to take from Personal Finance in Claude (2026-12-01)
+**Context:** Anthropic's beta (2026-11-05) links banks through Plaid and answers questions in chat. It has no Venmo or Zelle detail, no CSV history, no editable categories or rules and no reimbursement tracking, so this app keeps its place for those. Its good ideas are cheap to copy.
+**Decision:** (1) Every aggregated number links to the transactions behind it (`/transactions?month=&category=&merchant=`). (2) A standing "Anything look off?" check on the home page: possible duplicate charges, bank fees, recurring price increases, unusually large charges, categories running ahead of pace. (3) The monthly summary is written only when I press the button, from rounded category and merchant facts, never from person-to-person rows. (4) Chat over the ledger stays the phase 6 read-only MCP server.
+**Rejected:** a chat box inside the app (Claude plus the MCP server does it better), scheduled narratives (D4, D7).
+
+## D15. Going live with real accounts (2026-12-01)
+**Decision:** Sandbox rows are deleted before production Items are linked (`npm run purge:sandbox`), because sandbox access tokens fail against Plaid production and fake rows would mix into real totals. Link an institution through Plaid first, then import its CSV backfill into that Plaid account; overlap reconciliation now also runs after every sync, not only on import. Plaid Link resumes after a full-page bank OAuth redirect.
+**Types:** `src/types/database.ts` is generator output again (Supabase CLI 3.1.0 format). Newer CLIs type a not-null `jsonb` column as `NonNullable<Json>`, so writes to those columns cast to that.
+

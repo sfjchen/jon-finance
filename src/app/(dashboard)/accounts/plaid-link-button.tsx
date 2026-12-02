@@ -7,10 +7,20 @@ import { toast } from "sonner";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
+/** Where the link token waits while a bank's OAuth page has the browser, keyed by what is being linked. */
+const OAUTH_KEY = "plaid-oauth";
+
+/**
+ * Starts Plaid Link for a new institution, or in update mode for `itemId`. Banks that sign in on their
+ * own site (Chase, Wells Fargo, U.S. Bank) can send the whole tab away and back to /accounts with
+ * `?oauth_state_id=`; Link then has to reopen with the same token, so the token is kept in
+ * sessionStorage for that round trip and cleared when Link finishes or exits.
+ */
 export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: string; label?: string }) {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [returnUri, setReturnUri] = useState<string | undefined>(undefined);
 
   const fetchToken = useCallback(async () => {
     const res = await fetch("/api/plaid/link-token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(itemId ? { item_id: itemId } : {}) });
@@ -21,7 +31,10 @@ export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: s
 
   const { open, ready } = usePlaidLink({
     token,
+    receivedRedirectUri: returnUri,
     onSuccess: async (public_token) => {
+      sessionStorage.removeItem(OAUTH_KEY);
+      if (returnUri) window.history.replaceState(null, "", "/accounts");
       if (itemId) {
         toast.success("Connection updated");
         setBusy(true);
@@ -46,8 +59,10 @@ export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: s
       }
     },
     onExit: (err) => {
+      sessionStorage.removeItem(OAUTH_KEY);
       if (err) toast.error(err.display_message ?? err.error_message ?? "Link exited");
       setToken(null);
+      setReturnUri(undefined);
     },
   });
 
@@ -55,16 +70,30 @@ export function PlaidLinkButton({ itemId, label = "Link account" }: { itemId?: s
     if (token && ready) open();
   }, [token, ready, open]);
 
+  // Back from a bank's OAuth page: reopen Link with the stored token, on the button that started it.
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has("oauth_state_id")) return;
+    const saved = JSON.parse(sessionStorage.getItem(OAUTH_KEY) ?? "null") as
+        { token: string; itemId: string | null } | null;
+    if (!saved || saved.itemId !== (itemId ?? null)) return;
+    // The URL and sessionStorage exist only after mount, so this state cannot be set during render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setReturnUri(window.location.href);
+    setToken(saved.token);
+  }, [itemId]);
+
   const start = useCallback(async () => {
     setBusy(true);
     try {
-      setToken(await fetchToken());
+      const fresh = await fetchToken();
+      sessionStorage.setItem(OAUTH_KEY, JSON.stringify({ token: fresh, itemId: itemId ?? null }));
+      setToken(fresh);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not start Plaid Link");
     } finally {
       setBusy(false);
     }
-  }, [fetchToken]);
+  }, [fetchToken, itemId]);
 
   return (
     <Button onClick={start} disabled={busy} size="sm" variant={itemId ? "outline" : "default"}>

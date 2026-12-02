@@ -70,7 +70,7 @@ export async function saveShared(
   }
   const { supabase } = await requireOwner();
   const { error } = await supabase.from("shared_expenses").upsert({
-    transaction_id: input.transactionId, expected_back: input.expectedBack, shares: shares as unknown as Json,
+    transaction_id: input.transactionId, expected_back: input.expectedBack, shares: shares as unknown as NonNullable<Json>,
     written_off: input.writtenOff,
   });
   return done(error);

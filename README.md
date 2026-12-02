@@ -24,4 +24,5 @@ Fidelity → Activity & Orders → Download CSV; Positions → Download. Then **
 - Phase 1 (vertical slice): auth, schema, Plaid link + sync, categorization, transactions, accounts, home KPIs. Done.
 - Phase 2 (CSV): importers for Fidelity (activity + positions), Wells Fargo, Chase, U.S. Bank, Discover, Venmo, PayPal, Robinhood; Plaid-overlap reconciliation; import dialog. Done, pending real-file validation.
 - Reimbursements: Venmo and Zelle repayments linked to the purchases they pay back, money still owed per purchase and per person, spending net of repayments. Done on fixtures, pending real Venmo and Zelle imports.
-- Remaining: see `docs/ARCHITECTURE.md` §6 (cash flow, recurring, cards, investments, net worth, reports).
+- Analytics pages: cash flow, recurring, cards, investments, net worth, reports and the home "Anything look off?" check. Built on sandbox data, pending real accounts.
+- Remaining: see the status column in `docs/ARCHITECTURE.md` §4 (Sankey, TWR/XIRR, lots, scenarios, MCP server).

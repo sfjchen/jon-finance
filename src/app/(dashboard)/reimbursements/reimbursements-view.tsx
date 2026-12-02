@@ -10,7 +10,6 @@ import { Amount } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -20,6 +19,7 @@ import { money, shortDate } from "@/lib/format";
 import type { MatchTxn } from "@/lib/reimbursements/match";
 import type { ExpenseSummary, Summary, Unmatched } from "@/lib/reimbursements/summary";
 import { linkRepayment, renamePerson, rescan, reviewLink, saveShared } from "./actions";
+import { Section } from "@/components/section";
 
 type Run = (action: () => Promise<{ ok: boolean; error?: string; note?: string }>) => void;
 
@@ -30,21 +30,6 @@ function TxnCell({ t, name, sub }: { t: MatchTxn; name?: string; sub?: string })
       <p className="truncate">{name ?? t.merchant_raw ?? t.merchant_norm}</p>
       <p className="truncate text-xs text-muted-foreground">{shortDate(t.posted_date)} · {sub ?? t.institution}</p>
     </div>
-  );
-}
-
-/** Wraps a titled section in the page's card style, with `empty` shown in place of a table with no rows. */
-function Section(
-  { title, hint, empty, children }: { title: string; hint?: string; empty?: string | false; children: React.ReactNode },
-) {
-  return (
-    <Card className="p-0 gap-0 shadow-none overflow-hidden">
-      <div className="px-4 py-3 border-b border-border flex items-baseline justify-between gap-3">
-        <h2 className="text-sm font-medium">{title}</h2>
-        {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
-      </div>
-      {empty ? <p className="px-4 py-6 text-sm text-muted-foreground">{empty}</p> : children}
-    </Card>
   );
 }
 

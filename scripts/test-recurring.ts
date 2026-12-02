@@ -1,0 +1,108 @@
+/**
+ * Recurring detection and "anything look off?" tests on synthetic ledger rows: a monthly subscription
+ * with a price increase, a yearly charge, a stopped series, groceries that must not count as recurring,
+ * a duplicate charge, a fee, large one-offs and a category running hot.
+ * Usage: npx tsx scripts/test-recurring.ts
+ */
+import assert from "node:assert/strict";
+import { findLookOffs } from "../src/lib/analytics/checks";
+import { addDays, detectRecurring } from "../src/lib/analytics/recurring";
+import type { LedgerRow } from "../src/lib/analytics/ledger";
+
+const TODAY = "2026-11-30";
+const CAT = {
+  ent: ["ENTERTAINMENT_TV_AND_MOVIES", "ENTERTAINMENT", "Entertainment"],
+  svc: ["GENERAL_SERVICES_OTHER_GENERAL_SERVICES", "GENERAL_SERVICES", "General services"],
+  food: ["FOOD_AND_DRINK_GROCERIES", "FOOD_AND_DRINK", "Food and drink"],
+  cafe: ["FOOD_AND_DRINK_RESTAURANT", "FOOD_AND_DRINK", "Food and drink"],
+  fee: ["BANK_FEES_INTEREST_CHARGE", "BANK_FEES", "Bank fees"],
+  shop: ["GENERAL_MERCHANDISE_ELECTRONICS", "GENERAL_MERCHANDISE", "Shopping"],
+  home: ["HOME_IMPROVEMENT_HARDWARE", "HOME_IMPROVEMENT", "Home improvement"],
+  care: ["PERSONAL_CARE_HAIR_AND_BEAUTY", "PERSONAL_CARE", "Personal care"],
+} as const;
+
+let n = 0;
+
+/** Builds one expense ledger row of `amt` dollars (positive = spent) on `date`. */
+function row(date: string, merchant: string, amt: number, cat: keyof typeof CAT): LedgerRow {
+  const [id, prim, name] = CAT[cat];
+  n += 1;
+  return {
+    id: `t${n}`, posted_date: date, amount: -amt, net: -amt, merchant_norm: merchant, merchant_raw: merchant,
+    raw_description: merchant, category_id: id, category_name: name, category_primary: prim,
+    category_primary_name: name, category_kind: "expense", category_bucket: "want", category_color: null,
+    account_id: "a1", account_name: "Card", account_kind: "credit", institution_name: "Bank", card_id: null,
+  };
+}
+
+const rows: LedgerRow[] = [];
+for (const d of ["2026-06-05", "2026-07-05", "2026-08-05", "2026-09-05"]) rows.push(row(d, "Streamy", 9.99, "ent"));
+for (const d of ["2026-10-05", "2026-11-05"]) rows.push(row(d, "Streamy", 12.99, "ent"));
+for (const d of ["2025-11-20", "2026-11-20"]) rows.push(row(d, "Cloud Backup", 59.99, "svc"));
+for (const d of ["2026-01-10", "2026-02-10", "2026-03-10", "2026-04-10"]) rows.push(row(d, "Old Gym", 30, "svc"));
+const GROCERIES = [45.12, 62.4, 51.77, 78.3];
+for (let i = 0, d = "2026-08-03"; d <= TODAY; i++, d = addDays(d, 7)) {
+  rows.push(row(d, "Safeway", GROCERIES[i % 4], "food"));
+}
+rows.push(row("2026-11-12", "Corner Cafe", 18.5, "cafe"), row("2026-11-13", "Corner Cafe", 18.5, "cafe"));
+rows.push(row("2026-11-10", "Card Interest", 23.4, "fee"));
+rows.push(row("2026-11-20", "Big Electronics", 450, "shop"));
+for (const [d, a] of [["2026-05-01", 20], ["2026-07-01", 25], ["2026-09-01", 30], ["2026-11-22", 200]] as const) {
+  rows.push(row(d, "Hardware Hut", a, "home"));
+}
+for (const [i, d] of ["2026-08-04", "2026-09-04", "2026-10-04"].entries()) rows.push(row(d, `Salon ${i}`, 100, "care"));
+rows.push(row("2026-11-04", "Salon X", 130, "care"), row("2026-11-06", "Salon Y", 120, "care"));
+rows.push({ ...row("2026-11-15", "Paycheck", 0, "svc"), amount: 3000, net: 3000, category_kind: "income" });
+
+const series = detectRecurring(rows, TODAY);
+const by = (m: string) => series.find((s) => s.merchant === m);
+
+const stream = by("Streamy")!;
+assert.equal(stream.cadence, "monthly");
+assert.equal(stream.count, 6);
+assert.equal(stream.lastAmount, 12.99);
+assert.equal(stream.prior, 9.99);
+assert.ok(stream.creep, "price increase detected");
+assert.equal(stream.next, "2026-12-05");
+assert.ok(!stream.stopped);
+assert.ok(Math.abs(stream.monthly - 12.99 * 30.4375 / 30) < 0.01);
+
+const yearly = by("Cloud Backup")!;
+assert.equal(yearly.cadence, "yearly");
+assert.equal(yearly.next, "2027-11-20");
+assert.ok(!yearly.stopped && !yearly.creep && yearly.sub);
+
+const gym = by("Old Gym")!;
+assert.ok(gym.stopped, "last charge 235 days ago is past 1.5 cadences");
+
+assert.equal(by("Safeway"), undefined, "groceries with varying amounts are not recurring");
+assert.equal(by("Corner Cafe"), undefined, "2 charges is not a series");
+assert.equal(by("Hardware Hut"), undefined, "irregular gaps are not a series");
+const sameGroceries = detectRecurring(
+  rows.filter((r) => r.merchant_norm !== "Safeway").concat(
+    ["2026-09-01", "2026-10-01", "2026-11-01"].map((d) => row(d, "Fresh Box", 40, "food")),
+  ), TODAY,
+);
+assert.ok(sameGroceries.some((s) => s.merchant === "Fresh Box"), "equal-to-the-cent grocery charges count");
+
+const finds = findLookOffs(rows, TODAY);
+const kind = (k: string) => finds.filter((f) => f.kind === k);
+
+assert.equal(kind("duplicate").length, 1);
+assert.equal(kind("duplicate")[0].href, "/transactions?merchant=Corner%20Cafe");
+assert.equal(kind("fee").length, 1);
+assert.equal(kind("fee")[0].amount, 23.4);
+assert.equal(kind("price").length, 1);
+assert.ok(Math.abs(kind("price")[0].amount - 3) < 1e-9);
+assert.deepEqual(
+  kind("large").map((f) => f.title).sort(), ["Large charge: Big Electronics", "Large charge: Hardware Hut"],
+);
+const care = kind("pace").find((f) => f.title === "Personal care is running high")!;
+assert.equal(care.href, "/transactions?category=PERSONAL_CARE&month=2026-11");
+assert.equal(care.amount, 150);
+assert.ok(!kind("pace").some((f) => f.title.startsWith("Entertainment")), "a category on pace is not flagged");
+assert.ok(finds.every((f) => f.href.startsWith("/transactions?")));
+assert.deepEqual(finds.map((f) => f.amount), [...finds.map((f) => f.amount)].sort((a, b) => b - a));
+assert.equal(findLookOffs(rows.filter((r) => r.posted_date < "2026-09-01"), "2026-09-30").length, 0);
+
+console.log("recurring and checks tests passed");

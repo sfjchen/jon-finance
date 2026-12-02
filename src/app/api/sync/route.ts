@@ -15,7 +15,7 @@ async function run(req: Request, trigger: "manual" | "cron") {
   // ?recategorize=1 re-runs rules/merchants/Plaid/LLM over everything except user edits (use after adding rules).
   const recategorized = new URL(req.url).searchParams.get("recategorize") === "1" ? await categorizePending(db, { force: true }) : null;
   // Touch analytics_cache so Supabase sees activity even when there are no Items (keepalive).
-  await db.from("analytics_cache").upsert({ key: "last_sync", payload: { at: new Date().toISOString(), results } as unknown as Json });
+  await db.from("analytics_cache").upsert({ key: "last_sync", payload: { at: new Date().toISOString(), results } as unknown as NonNullable<Json> });
   return NextResponse.json({ ok: true, results, recategorized });
 }
 

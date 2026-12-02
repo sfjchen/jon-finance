@@ -80,16 +80,16 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 
 | Route | Purpose | Status |
 |---|---|---|
-| `/` | Net-worth hero, KPI strip, review-queue button, 6-month cash-flow bars, upcoming recurring, narrative card | slice: hero + KPIs + recent |
-| `/transactions` | TanStack table, filters, inline category combobox, keyboard review | slice |
+| `/` | Net-worth hero, KPI strip, review-queue button, "Anything look off?" card (duplicates, fees, price increases, large charges, categories running hot), 6-month cash-flow bars, recent | done except upcoming recurring and narrative card |
+| `/transactions` | Table, filters, inline category picker, review queue. Drill-through target for every other page: `?month=YYYY-MM`, `?category=<id>` (a primary id covers its children, `none` = uncategorized), `?merchant=<merchant_norm>`, `?q=` | done |
 | `/reimbursements` | Still owed per purchase and per person, review queue for suggested links, unlinked repayments with manual linking | done |
 | `/accounts` | Accounts by institution, balances, Link button, CSV upload | slice |
-| `/cash-flow` | Sankey, category trends, 50/30/20, savings rate | phase 2 |
-| `/recurring` | Subscriptions and bills, price creep, zombies | phase 2 |
-| `/cards` | Which-card matrix, reward leak, utilization at close, due dates | phase 3 |
-| `/investments` | Taxable / Roth tabs, value vs VTI, TWR/XIRR, allocation, holdings treemap, lots, wash-sale scan | phase 4 |
-| `/net-worth` | History, contributions vs market, emergency-fund months, scenarios | phase 4 |
-| `/reports` | On-demand monthly narrative with deep links; history | phase 5 |
+| `/cash-flow` | Month KPIs, category breakdown with drift flags, 12-month trend, 50/30/20, largest purchases; every number links to its rows | done (no Sankey, no MAD anomalies) |
+| `/recurring` | Detected subscriptions and bills, upcoming 14 days, price increases, stopped series | done |
+| `/cards` | Balance, utilization, due dates from Plaid liabilities; which-card matrix; reward leak over 90 days | done (no Discover activation or cap tracking) |
+| `/investments` | Taxable / Roth tabs, holdings, gain, allocation, concentration flag, recent activity | done (no TWR/XIRR, benchmark, lots, wash-sale scan) |
+| `/net-worth` | History from daily snapshots, by-account breakdown, emergency-fund months | done (no contributions-vs-market split, no scenarios) |
+| `/reports` | Monthly report with every number linked to its rows; Gemini summary written only on the button and stored in `analytics_cache`; history | done (no MCP server) |
 | `/settings` | Cards config, rules, categories, Plaid item health, data export | slice (minimal) |
 
 ## 5. Scheduled jobs (Vercel Cron, Hobby = daily max)

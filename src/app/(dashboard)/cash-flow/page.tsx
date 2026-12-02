@@ -1,7 +1,185 @@
-import { ComingSoon } from "@/components/coming-soon";
+/**
+ * Cash flow page: KPI strip for one month, category breakdown with drift flags, 12-month trend, the
+ * 50/30/20 split and the largest purchases. Everything sums `v_ledger.net_amount`, and each amount links to
+ * the transactions behind it.
+ */
+import Link from "next/link";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { requireOwner } from "@/lib/auth";
+import { loadLedger } from "@/lib/analytics/ledger";
+import {
+  breakdown, fiftyThirtyTwenty, largest, monthTotals, shiftMonth, trend, type CatLine,
+} from "@/lib/analytics/cash-flow";
+import { isoDate, money, moneyCompact, monthLabel, percentDelta, shortDate } from "@/lib/format";
+import { Amount } from "@/components/amount";
+import { KpiTile } from "@/components/kpi-tile";
+import { TrendChart } from "./trend-chart";
+import { Section } from "@/components/section";
 
+export const dynamic = "force-dynamic";
 export const metadata = { title: "Cash flow" };
 
-export default function Page() {
-  return <ComingSoon title="Cash flow" phase="phase 3" bullets={["Sankey from income to categories", "3- and 12-month category trends with >25% drift flags", "50/30/20 lens and savings rate", "Per-category MAD anomaly detection"]} />;
+/** Returns the current month as YYYY-MM. */
+function thisMonth(): string {
+  return isoDate().slice(0, 7);
+}
+
+/** Returns the link to the transactions of `month`, narrowed to `category` when given. */
+function txnHref(month: string, category?: string | null, merchant?: string): string {
+  const p = new URLSearchParams({ month });
+  if (category !== undefined) p.set("category", category ?? "none");
+  if (merchant) p.set("merchant", merchant);
+  return `/transactions?${p}`;
+}
+
+const ROW = "grid grid-cols-[1fr_5.5rem] sm:grid-cols-[1fr_6rem_8rem_9rem] items-center gap-3 px-4 py-2 text-sm";
+const DRIFT = "text-[10px] rounded border border-amber-500/60 px-1 text-amber-700 dark:text-amber-400";
+const NAV = "inline-flex size-7 items-center justify-center rounded-md border border-border hover:bg-muted/60";
+
+/** Returns a share clamped to 0-100 for a bar width. */
+function pctWidth(share: number): number {
+  return Math.max(0, Math.min(1, share)) * 100;
+}
+
+/** Shows one category line: name, linked amount, share bar, change against the 3-month average and drift flag. */
+function CatRow({ l, month, child }: { l: CatLine; month: string; child?: boolean }) {
+  return (
+    <div className={`${ROW} ${child ? "pl-10" : ""}`}>
+      <span className="flex items-center gap-2 min-w-0">
+        <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: l.color ?? "#BBBBBB" }} />
+        <span className="truncate">{l.name}</span>
+        {l.flag ? <span className={DRIFT}>drift</span> : null}
+      </span>
+      <Link href={txnHref(month, l.id)} className="text-right tabular-nums hover:underline">{money(l.amount)}</Link>
+      <span className="hidden sm:block h-1.5 rounded-full bg-muted overflow-hidden">
+        <span className="block h-full bg-foreground/60" style={{ width: `${pctWidth(l.share)}%` }} />
+      </span>
+      <span className="hidden sm:block text-right text-xs tabular-nums text-muted-foreground">
+        {l.pct === null ? (l.amount > 0 ? "new" : "-") : percentDelta(l.pct)} vs {moneyCompact(l.avg3)}
+      </span>
+    </div>
+  );
+}
+
+/** Loads 13 months of ledger rows ending at the selected month and renders every section. */
+export default async function CashFlowPage({ searchParams }: PageProps<"/cash-flow">) {
+  const params = await searchParams;
+  const raw = Array.isArray(params.month) ? params.month[0] : params.month;
+  const now = thisMonth();
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(raw ?? "") ? (raw as string) : now;
+  const { supabase } = await requireOwner();
+  const rows = await loadLedger(supabase, `${shiftMonth(month, -12)}-01`);
+
+  const tot = monthTotals(rows, month);
+  const { lines, total } = breakdown(rows, month);
+  const tr = trend(rows, month);
+  const { income, buckets, other } = fiftyThirtyTwenty(rows, month);
+  const top = largest(rows, month);
+  const next = shiftMonth(month, 1);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <h1 className="text-xl font-semibold tracking-tight">Cash flow</h1>
+        <div className="flex items-center gap-2">
+          <Link href={`/cash-flow?month=${shiftMonth(month, -1)}`} className={NAV} aria-label="Previous month">
+            <ChevronLeft className="size-4" />
+          </Link>
+          <span className="w-20 text-center text-sm tabular-nums">{monthLabel(`${month}-01`)}</span>
+          {next > now ? <span className={`${NAV} opacity-40`}><ChevronRight className="size-4" /></span> : (
+            <Link href={`/cash-flow?month=${next}`} className={NAV} aria-label="Next month">
+              <ChevronRight className="size-4" />
+            </Link>
+          )}
+        </div>
+      </div>
+
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          label="Income" sub="positive income rows"
+          value={<Link href={txnHref(month)} className="hover:underline">{money(tot.income)}</Link>}
+        />
+        <KpiTile
+          label="Spending" sub="net of refunds and reimbursements"
+          value={<Link href={txnHref(month)} className="hover:underline">{money(tot.spending)}</Link>}
+        />
+        <KpiTile label="Net" value={<Amount value={tot.net} className="text-xl" />} sub="income - spending" />
+        <KpiTile
+          label="Savings rate" sub={tot.rate !== null && tot.rate < -1 ? "spent over 2x income" : "net / income"}
+          value={tot.rate === null || tot.rate < -1 ? "-" : `${(tot.rate * 100).toFixed(1)}%`}
+        />
+      </section>
+
+      <Section title="Categories" hint="vs average of the 3 months before; drift = over 25% and $25">
+        {lines.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground">No spending this month.</p> : (
+          <div className="divide-y divide-border">
+            {lines.map((l) => l.kids.length ? (
+              <details key={l.id ?? "none"} className="group">
+                <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden hover:bg-muted/40">
+                  <CatRow l={l} month={month} />
+                </summary>
+                <div className="bg-muted/20 divide-y divide-border/60">
+                  {l.kids.map((k) => <CatRow key={k.id ?? "none"} l={k} month={month} child />)}
+                </div>
+              </details>
+            ) : <CatRow key={l.id ?? "none"} l={l} month={month} />)}
+            <div className="flex justify-between px-4 py-2 text-sm font-medium">
+              <span>Total</span><span className="tabular-nums">{money(total)}</span>
+            </div>
+          </div>
+        )}
+      </Section>
+
+      <Section title="Last 12 months" hint="income vs spending by category; click a month to open it">
+        <div className="p-4"><TrendChart trend={tr} /></div>
+      </Section>
+
+      <Section title="50 / 30 / 20" hint="share of income against target">
+        <div className="grid gap-4 p-4 sm:grid-cols-3">
+          {buckets.map((b) => (
+            <div key={b.key} className="space-y-1.5">
+              <div className="flex items-baseline justify-between text-sm">
+                <span>{b.label}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {b.share === null ? "-" : `${(b.share * 100).toFixed(0)}%`} of {(b.target * 100).toFixed(0)}% target
+                </span>
+              </div>
+              <div className="relative h-1.5 rounded-full bg-muted">
+                <div className="h-full rounded-full bg-foreground/60" style={{ width: `${pctWidth(b.share ?? 0)}%` }} />
+                <div className="absolute -top-0.5 h-2.5 w-px bg-foreground" style={{ left: `${b.target * 100}%` }} />
+              </div>
+              <p className="text-lg font-semibold tabular-nums">{money(b.amount)}</p>
+            </div>
+          ))}
+        </div>
+        {other > 0.005 ? (
+          <p className="px-4 pb-3 text-xs text-muted-foreground">
+            {money(other)} of spending has no need or want bucket and counts toward neither. Income {money(income)}.
+          </p>
+        ) : null}
+      </Section>
+
+      <Section title="Largest purchases" hint="top 8 this month">
+        {top.length === 0 ? <p className="px-4 py-6 text-sm text-muted-foreground">Nothing yet.</p> : (
+          <ul className="divide-y divide-border">
+            {top.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                <div className="min-w-0">
+                  <Link
+                    href={txnHref(month, undefined, r.merchant_norm)} className="text-sm truncate block hover:underline"
+                  >
+                    {r.merchant_norm}
+                  </Link>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {shortDate(r.posted_date)} · {r.category_name ?? "Uncategorized"} · {r.account_name}
+                  </p>
+                </div>
+                <Amount value={r.net} className="text-sm" />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+    </div>
+  );
 }

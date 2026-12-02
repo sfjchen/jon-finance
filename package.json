@@ -15,7 +15,9 @@
     "db:stats": "tsx scripts/db-stats.ts",
     "test:importers": "tsx scripts/test-importers.ts",
     "test:reimbursements": "tsx scripts/test-reimbursements.ts",
-    "test:sql": "bash scripts/test-migrations.sh"
+    "test:sql": "bash scripts/test-migrations.sh",
+    "test": "for f in scripts/test-*.ts; do tsx \"$f\" > /dev/null || exit 1; echo \"ok $f\"; done",
+    "purge:sandbox": "tsx scripts/purge-sandbox.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

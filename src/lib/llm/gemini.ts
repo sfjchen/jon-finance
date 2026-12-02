@@ -119,7 +119,7 @@ export async function classifyMerchants(db: AdminClient, items: MerchantToClassi
     }));
 
   await db.from("llm_cache").upsert(
-    { kind: "merchant_classify", input_hash: inputHash, model: MODEL, output: clean as unknown as Json },
+    { kind: "merchant_classify", input_hash: inputHash, model: MODEL, output: clean as unknown as NonNullable<Json> },
     { onConflict: "kind,input_hash" },
   );
   return clean;

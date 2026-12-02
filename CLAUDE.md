@@ -26,6 +26,8 @@ npm run db:types       # regenerate src/types/database.ts
 npm run seed:categories
 npm run test:importers      # CSV parsers on synthetic statements
 npm run test:reimbursements # importers → matcher → summary on synthetic statements
+npm run test                # every scripts/test-*.ts
+npm run purge:sandbox       # dry run; -- --yes deletes Plaid sandbox Items before real accounts are linked
 npm run test:sql            # all migrations + view checks on a throwaway local Postgres (brew install postgresql@18)
 ```
 
@@ -35,6 +37,7 @@ npm run test:sql            # all migrations + view checks on a throwaway local 
 - shadcn/ui (Radix) + Tailwind v4; Recharts via `components/ui/chart.tsx`; tabular numerals on every amount; money formatting only through `src/lib/format.ts`.
 - Category ids are Plaid PFC codes; the taxonomy lives in `src/lib/categories.ts` and is seeded by script.
 - New migration: `supabase/migrations/YYYYMMDDHHMMSS_name.sql`, then `npm run db:push && npm run db:types`.
+- Analytics pages load rows through `loadLedger()` in `src/lib/analytics/ledger.ts`, keep their math in pure `src/lib/analytics/*.ts` files with a `scripts/test-*.ts`, and link every aggregated number to `/transactions?month=&category=&merchant=`.
 - Analytics sum `v_ledger.net_amount` (net of confirmed reimbursement links), never `amount`.
 - Pipeline code is idempotent: upserts on `(account_id, source_id)`; cursors persisted per page.
 

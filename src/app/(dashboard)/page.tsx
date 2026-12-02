@@ -1,10 +1,14 @@
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
-import { money, moneyCompact, monthLabel, shortDate } from "@/lib/format";
+import { addDays } from "@/lib/analytics/recurring";
+import { findLookOffs } from "@/lib/analytics/checks";
+import { loadLedger } from "@/lib/analytics/ledger";
+import { isoDate, money, moneyCompact, monthLabel, shortDate } from "@/lib/format";
 import { Amount, Delta } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
 import { Sparkline } from "@/components/sparkline";
 import { CategoryBadge } from "@/components/category-badge";
+import { LookOffCard } from "@/components/look-off-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -47,6 +51,8 @@ export default async function HomePage() {
   const maxBar = Math.max(1, ...sorted.map((m) => Math.max(Number(m.income ?? 0), Number(m.spending ?? 0))));
 
   const empty = (txnCount ?? 0) === 0;
+  const today = isoDate();
+  const findings = findLookOffs(await loadLedger(supabase, addDays(today, -400)), today);
 
   return (
     <div className="space-y-6">
@@ -82,6 +88,8 @@ export default async function HomePage() {
         <KpiTile label="Net cash flow" value={moneyCompact(Number(thisMonth?.income ?? 0) - Number(thisMonth?.spending ?? 0))} sub="income − spending" />
         <KpiTile label="To review" value={reviewCount ?? 0} sub={<Link href="/transactions?review=1" className="underline underline-offset-2">open queue</Link>} />
       </section>
+
+      <LookOffCard findings={findings} />
 
       <section className="grid gap-4 lg:grid-cols-5">
         <Card className="p-4 shadow-none lg:col-span-3">

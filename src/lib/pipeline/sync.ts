@@ -7,6 +7,7 @@ import { normalizeMerchant } from "@/lib/pipeline/normalize";
 import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
+import { reconcileOverlap } from "@/lib/importers/run";
 import { isoDate } from "@/lib/format";
 import type { Tables, TablesInsert, Enums, Json } from "@/types/database";
 
@@ -294,6 +295,11 @@ export async function syncItem(db: AdminClient, item: Item, trigger: "manual" | 
 
     result.holdings = await syncInvestments(db, item, accountMap);
     await syncLiabilities(db, item, accountMap);
+
+    // A CSV backfill imported before these Plaid rows arrived would otherwise count twice.
+    const warnings: string[] = [];
+    for (const accountId of accountMap.values()) await reconcileOverlap(db, accountId, warnings);
+    if (warnings.length) console.error("[sync] overlap reconciliation", warnings.join("; "));
 
     const since = tx.earliest ?? daysAgo(45);
     const tr = await detectTransfers(db, since);
