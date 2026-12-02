@@ -1,11 +1,11 @@
 /**
- * Recurring page: subscriptions and bills detected from 13 months of ledger history. Shows a KPI strip,
+ * Recurring page: subscriptions and bills detected from 2 years of ledger history. Shows a KPI strip,
  * charges due in the next 14 days, the active series by monthly cost with price-increase badges, and
  * series that stopped charging.
  */
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
-import { addDays, dayDiff, detectRecurring, merchantHref, type Series } from "@/lib/analytics/recurring";
+import { addDays, dayDiff, detectRecurring, HISTORY_DAYS, merchantHref, type Series } from "@/lib/analytics/recurring";
 import { loadLedger } from "@/lib/analytics/ledger";
 import { isoDate, money, moneyCompact, shortDate } from "@/lib/format";
 import { Amount } from "@/components/amount";
@@ -17,7 +17,6 @@ import { Section } from "@/components/section";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Recurring" };
 
-const HISTORY_DAYS = 400;
 const UPCOMING_DAYS = 14;
 
 /** Links a merchant name to the transactions behind it. */
@@ -25,7 +24,7 @@ function Merchant({ s }: { s: Series }) {
   return <Link href={merchantHref(s.merchant)} className="hover:underline underline-offset-2">{s.merchant}</Link>;
 }
 
-/** Loads 13 months of ledger rows, detects recurring series, and renders the KPIs and tables. */
+/** Loads 2 years of ledger rows, detects recurring series, and renders the KPIs and tables. */
 export default async function RecurringPage() {
   const { supabase } = await requireOwner();
   const today = isoDate();

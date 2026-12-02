@@ -1,11 +1,16 @@
 /**
  * Recurring charge detection over ledger rows. Groups expense outflows by `merchant_norm`, classifies the
- * gap between charges as weekly, biweekly, monthly, quarterly or yearly, and keeps series whose amounts stay
- * stable. Pure functions: no database, no clock (callers pass today as an ISO date).
+ * gap between charges as weekly, biweekly, monthly, quarterly, semiannual or yearly, and keeps series whose
+ * amounts stay stable. When a merchant's other purchases (usage overages, trials, one-offs) hide a plan, the
+ * plan's equal-to-the-cent charges are tried on their own. Pure functions: no database, no clock (callers pass
+ * today as an ISO date).
  */
 import type { LedgerRow } from "@/lib/analytics/ledger";
 
-export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "semiannual" | "yearly";
+
+/** Days of ledger history the Recurring page and MCP tool read: 2 renewals of a yearly plan. */
+export const HISTORY_DAYS = 760;
 
 export interface Series {
   merchant: string;
@@ -38,11 +43,15 @@ const CADENCES: ReadonlyArray<{ name: Cadence; days: number; lo: number; hi: num
   { name: "biweekly", days: 14, lo: 12, hi: 16 },
   { name: "monthly", days: 30, lo: 27, hi: 34 },
   { name: "quarterly", days: 91, lo: 84, hi: 98 },
+  { name: "semiannual", days: 182, lo: 170, hi: 195 },
   { name: "yearly", days: 365, lo: 350, hi: 380 },
 ];
 
 /** Category prefixes whose purchases repeat naturally with varying amounts. */
 const VARIABLE = ["FOOD_AND_DRINK", "TRANSPORTATION_GAS", "TRANSPORTATION_TAXIS_AND_RIDE_SHARES"];
+
+/** Shopping, where 2 baskets a year apart can total the same by chance: a plan there needs 3 charges. */
+const SHOPPING = "GENERAL_MERCHANDISE";
 
 /** Primary categories that are fixed bills rather than subscriptions to second-guess. */
 const BILLS = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "MEDICAL", "GOVERNMENT_AND_NON_PROFIT", "BANK_FEES"];
@@ -82,14 +91,22 @@ export function merchantHref(merchant: string): string {
   return `/transactions?merchant=${encodeURIComponent(merchant)}`;
 }
 
-/** Returns a series for one merchant's dated charges (oldest first), or null when they do not form one. */
+/**
+ * Returns a series for one merchant's dated charges (oldest first), or null when they do not form one.
+ * Person-to-person payments (a wallet's own balance or a Zelle line) count only when every one is equal to the
+ * cent, like rent, so friends paid now and then never form a series.
+ */
 function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, today: string): Series | null {
   if (ch.length < 2) return null;
   const amts = ch.map((c) => c.a);
   const gaps = ch.slice(1).map((c, i) => dayDiff(ch[i].d, c.d));
   const mg = median(gaps);
   const cad = CADENCES.find((c) => mg >= c.lo && mg <= c.hi);
-  if (!cad || gaps.filter((g) => g >= cad.lo && g <= cad.hi).length < gaps.length * 0.8) return null;
+  if (!cad) return null;
+  // A gap over 2.5 cadences is a pause (cancelled, then resumed), not a missed beat.
+  const fit = gaps.filter((g) => g >= cad.lo && g <= cad.hi).length;
+  const pauses = gaps.filter((g) => g > cad.hi * 2.5).length;
+  if (fit < (gaps.length - pauses) * 0.8 || fit < Math.min(2, gaps.length)) return null;
   const med = median(amts);
   const last = ch[ch.length - 1];
   const cents = new Set(amts.map((a) => Math.round(a * 100)));
@@ -98,7 +115,9 @@ function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, 
   const step = breaks.length === 1 && amts.every((a, i) => i === 0 || (a / amts[i - 1] >= 0.5 && a / amts[i - 1] <= 2));
   const cat = last.r.category_id ?? "";
   const variable = VARIABLE.some((p) => cat.startsWith(p) || (last.r.category_primary ?? "").startsWith(p));
-  if (variable ? cents.size > 1 : !(near(0.15) || step)) return null;
+  const person = ch.some(({ r }) => (/venmo|paypal|cash ?app/i.test(r.institution_name) &&
+      r.account_kind === "depository") || /\bzelle\b/i.test(r.raw_description));
+  if (variable || person ? cents.size > 1 || (person && ch.length < 3) : !(near(0.15) || step)) return null;
   if (cad.name === "yearly" ? ch.length < 2 || (ch.length === 2 && !near(0.05)) : ch.length < 3) return null;
   const prior = median(amts.slice(0, -1));
   const tail = amts.slice(-3);
@@ -116,9 +135,12 @@ function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, 
 
 /**
  * Detects recurring series among expense outflows: 3+ charges (2 for yearly) whose gaps fit one cadence and
- * whose amounts sit within 15% of the median, or step once by up to 2x. Groceries, restaurants, gas and
- * rideshare count only when every charge is equal to the cent. Same-day charges per merchant are summed.
- * Returns series sorted by monthly cost, biggest first.
+ * whose amounts sit within 15% of the median, or step once by up to 2x. Groceries, restaurants, gas, rideshare
+ * and person-to-person payments count only when every charge is equal to the cent. When a merchant's charges
+ * as a whole fail, each amount charged 2+ times to the cent (3+ for shopping) is tried alone and the plan charged
+ * most recently wins, which finds a plan among usage overages, trials and one-offs; food, gas and rideshare skip
+ * this so a usual coffee order is not a subscription. Gaps over 2.5 cadences are pauses and do not break a
+ * series. Same-day charges per merchant are summed. Returns series sorted by monthly cost, biggest first.
  */
 export function detectRecurring(rows: LedgerRow[], today: string): Series[] {
   const by = new Map<string, Map<string, { a: number; r: LedgerRow }>>();
@@ -131,7 +153,14 @@ export function detectRecurring(rows: LedgerRow[], today: string): Series[] {
   const out: Series[] = [];
   for (const [m, days] of by) {
     const ch = [...days].sort(([a], [b]) => a.localeCompare(b)).map(([d, v]) => ({ d, a: v.a, r: v.r }));
-    const s = classify(m, ch, today);
+    const cat = ch[ch.length - 1].r.category_id ?? "";
+    const counts = new Map<number, number>();
+    for (const c of ch) counts.set(Math.round(c.a * 100), (counts.get(Math.round(c.a * 100)) ?? 0) + 1);
+    const s = classify(m, ch, today) ?? (VARIABLE.some((p) => cat.startsWith(p)) ? [] : [...counts]
+      .filter(([, k]) => k >= (cat.startsWith(SHOPPING) ? 3 : 2) && k < ch.length)
+      .map(([c]) => classify(m, ch.filter((x) => Math.round(x.a * 100) === c), today))
+      .filter((x): x is Series => x !== null)
+      .sort((a, b) => b.lastDate.localeCompare(a.lastDate) || b.count - a.count))[0];
     if (s) out.push(s);
   }
   return out.sort((a, b) => b.monthly - a.monthly);

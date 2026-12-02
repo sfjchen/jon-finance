@@ -1,7 +1,9 @@
 /**
  * Recurring detection and "anything look off?" tests on synthetic ledger rows: a monthly subscription
  * with a price increase, a yearly charge, a stopped series, groceries that must not count as recurring,
- * a duplicate charge, a fee, large one-offs and a category running hot.
+ * a duplicate charge, a fee, large one-offs and a category running hot. Then plans hidden among usage
+ * overages, trials and pauses, a semiannual bill, a switched plan, person-to-person payments, a usual coffee
+ * order and repeated shopping baskets.
  * Usage: npx tsx scripts/test-recurring.ts
  */
 import assert from "node:assert/strict";
@@ -19,6 +21,11 @@ const CAT = {
   shop: ["GENERAL_MERCHANDISE_ELECTRONICS", "GENERAL_MERCHANDISE", "Shopping"],
   home: ["HOME_IMPROVEMENT_HARDWARE", "HOME_IMPROVEMENT", "Home improvement"],
   care: ["PERSONAL_CARE_HAIR_AND_BEAUTY", "PERSONAL_CARE", "Personal care"],
+  ins: ["GENERAL_SERVICES_INSURANCE", "GENERAL_SERVICES", "General services"],
+  coffee: ["FOOD_AND_DRINK_COFFEE", "FOOD_AND_DRINK", "Food and drink"],
+  mkt: ["GENERAL_MERCHANDISE_ONLINE_MARKETPLACES", "GENERAL_MERCHANDISE", "Shopping"],
+  rent: ["RENT_AND_UTILITIES_RENT", "RENT_AND_UTILITIES", "Rent and utilities"],
+  bike: ["TRANSPORTATION_BIKES_AND_SCOOTERS", "TRANSPORTATION", "Transportation"],
 } as const;
 
 let n = 0;
@@ -104,5 +111,81 @@ assert.ok(!kind("pace").some((f) => f.title.startsWith("Entertainment")), "a cat
 assert.ok(finds.every((f) => f.href.startsWith("/transactions?")));
 assert.deepEqual(finds.map((f) => f.amount), [...finds.map((f) => f.amount)].sort((a, b) => b - a));
 assert.equal(findLookOffs(rows.filter((r) => r.posted_date < "2026-09-01"), "2026-09-30").length, 0);
+
+// Plans hidden by other charges, cadences beyond monthly, and payments to people.
+const more: LedgerRow[] = [];
+const months = (from: string, k: number) => Array.from({ length: k }, (_, i) => {
+  const d = new Date(Date.parse(from + "T00:00:00Z"));
+  d.setUTCMonth(d.getUTCMonth() + i);
+  return d.toISOString().slice(0, 10);
+});
+for (const d of months("2026-01-19", 10)) more.push(row(d, "Code Tool", 20, "svc"));
+const USAGE = [["2026-02-07", 6.95], ["2026-03-11", 13.63], ["2026-05-02", 24.7], ["2026-08-25", 4.07]] as const;
+for (const [d, a] of USAGE) {
+  more.push(row(d, "Code Tool", a, "svc"));
+}
+more.push(row("2026-06-17", "Calm App", 1, "care"), row("2026-06-22", "Calm App", 14.99, "care"));
+for (const d of months("2026-07-02", 5)) more.push(row(d, "Calm App", 29.99, "care"));
+for (const d of [...months("2025-12-10", 3), ...months("2026-08-26", 3)]) more.push(row(d, "Chat AI", 20, "svc"));
+for (const d of ["2025-11-11", "2026-05-11", "2026-11-11"]) more.push(row(d, "Auto Insurer", 81.88, "ins"));
+for (let d = "2026-07-02"; d <= "2026-08-18"; d = addDays(d, 7)) more.push(row(d, "Scooters", 13.9, "bike"));
+for (const d of ["2026-09-27", "2026-10-27", "2026-11-27"]) more.push(row(d, "Scooters", 6.41, "bike"));
+for (const d of ["2026-07-01", "2026-08-03", "2026-09-04", "2026-10-02"]) more.push(row(d, "Bean Bar", 5.25, "coffee"));
+for (const [d, a] of [["2026-07-15", 7.1], ["2026-08-20", 3.8], ["2026-09-18", 11.4]] as const) {
+  more.push(row(d, "Bean Bar", a, "coffee"));
+}
+const BASKETS = [["2025-06-08", 33.96], ["2025-09-14", 12.5], ["2026-06-07", 33.96], ["2026-08-02", 80.1]] as const;
+for (const [d, a] of BASKETS) {
+  more.push(row(d, "Big Market", a, "mkt"));
+}
+const venmo = (r: LedgerRow): LedgerRow => ({ ...r, institution_name: "Venmo", account_kind: "depository" });
+for (const d of months("2026-07-01", 5)) more.push(venmo(row(d, "Landlord Person", 1500, "rent")));
+for (const [d, a] of [["2026-08-02", 25], ["2026-09-01", 30], ["2026-10-02", 25], ["2026-11-01", 22]] as const) {
+  more.push(venmo(row(d, "Friend Person", a, "cafe")));
+}
+more.push(venmo(row("2025-09-22", "Club Friend", 25, "ent")), venmo(row("2026-09-21", "Club Friend", 25, "ent")));
+
+const found = detectRecurring(more, TODAY);
+const get = (m: string) => found.find((s) => s.merchant === m);
+
+const code = get("Code Tool");
+assert.ok(code, "a $20 plan among usage overages is found");
+assert.equal(code.cadence, "monthly");
+assert.equal(code.count, 10);
+assert.equal(code.lastAmount, 20);
+assert.ok(!code.stopped && code.sub);
+
+const calm = get("Calm App");
+assert.ok(calm, "a plan after its trial charges is found");
+assert.equal(calm.lastAmount, 29.99);
+assert.equal(calm.count, 5);
+assert.ok(!calm.creep, "the trial is not the prior price");
+
+const chat = get("Chat AI");
+assert.ok(chat, "a 6-month pause does not break a monthly plan");
+assert.equal(chat.cadence, "monthly");
+assert.equal(chat.count, 6);
+assert.ok(!chat.stopped);
+
+const ins = get("Auto Insurer");
+assert.ok(ins, "a twice-yearly bill is found");
+assert.equal(ins.cadence, "semiannual");
+assert.equal(ins.next, "2027-05-11");
+assert.ok(Math.abs(ins.monthly - (81.88 * 30.4375) / 182) < 1e-9);
+
+const scoot = get("Scooters");
+assert.ok(scoot, "a switched plan is found");
+assert.equal(scoot.cadence, "monthly", "the plan charged most recently wins over the old weekly pass");
+assert.equal(scoot.lastAmount, 6.41);
+assert.ok(!scoot.stopped);
+
+assert.equal(get("Bean Bar"), undefined, "a usual coffee order among other visits is not a subscription");
+assert.equal(get("Big Market"), undefined, "2 equal shopping baskets a year apart are not a yearly plan");
+
+const rent = get("Landlord Person");
+assert.ok(rent, "rent to a person at the same amount every month is a series");
+assert.equal(rent.cadence, "monthly");
+assert.equal(get("Friend Person"), undefined, "monthly-ish payments to a friend at varying amounts are not");
+assert.equal(get("Club Friend"), undefined, "2 equal payments to a person a year apart are not a yearly plan");
 
 console.log("recurring and checks tests passed");

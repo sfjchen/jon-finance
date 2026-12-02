@@ -15,7 +15,7 @@ import { allocation, buildPositions, concentrated, isRoth, totals, type SecIn } 
 import {
   breakdown as nwBreakdown, buckets, changeSince, emergencyMonths, essentialMonthly, rebuildHistory, shiftDays,
 } from "@/lib/analytics/net-worth";
-import { addDays, detectRecurring } from "@/lib/analytics/recurring";
+import { addDays, detectRecurring, HISTORY_DAYS as RECURRING_DAYS } from "@/lib/analytics/recurring";
 import { stockStats, type Closes } from "@/lib/analytics/stock";
 import {
   buildRanks, cardStatus, parseProgram, rewardLeak, toPurchases, whichCard, type RewardCard,
@@ -30,7 +30,7 @@ const TICKER = z.string().trim().toUpperCase().pipe(z.string().regex(/^[A-Z][A-Z
 const BENCHMARK = "SPY";
 const MONTH = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "YYYY-MM");
 const READ = { readOnlyHint: true, openWorldHint: false } as const;
-/** Days of history the Recurring, Reimbursements and look-off views read, as on their pages. */
+/** Days of history the Reimbursements and look-off views read, as on their pages. */
 const HISTORY_DAYS = 400;
 /** Days an unlinked repayment keeps asking for attention, as on the Reimbursements page. */
 const UNMATCHED_DAYS = 90;
@@ -163,14 +163,14 @@ export function registerReadTools(server: McpServer, ctx: Ctx): void {
 
   server.registerTool("recurring", {
     title: "Recurring charges",
-    description: "Subscriptions and bills detected from 400 days of charges: cadence, typical and last amount, next " +
+    description: "Subscriptions and bills detected from 2 years of charges: cadence, typical and last amount, next " +
       "expected date, monthly cost, price increases (creep) and the ones due in the next 14 days. Same as the " +
       "Recurring page.",
     inputSchema: { include_stopped: z.boolean().default(false).describe("Also list series that stopped charging") },
     annotations: READ,
   }, ({ include_stopped }) => guarded(async () => {
     const today = ctx.today();
-    const all = detectRecurring(await store.ledger(addDays(today, -HISTORY_DAYS)), today);
+    const all = detectRecurring(await store.ledger(addDays(today, -RECURRING_DAYS)), today);
     const view = (s: (typeof all)[number]) => ({
       merchant: redact(s.merchant), cadence: s.cadence, typical: s.typical, last_amount: s.lastAmount,
       last_date: s.lastDate, next: s.next, monthly: s.monthly, price_increase: s.creep, prior_typical: s.prior,
