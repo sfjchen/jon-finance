@@ -133,53 +133,76 @@ function toTxnRow(t: PlaidTransaction, accountId: string, wallet: boolean): Tabl
   };
 }
 
+/** Plaid error code of a failed call, or null for other failures. */
+function plaidCode(e: unknown): string | null {
+  return (e as { response?: { data?: { error_code?: string } } }).response?.data?.error_code ?? null;
+}
+
+/**
+ * Pulls every change since the stored cursor and applies it page by page. Following Plaid's rule, the loop keeps
+ * the cursor it started from: when Plaid reports TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION, the whole loop
+ * restarts from that cursor (at most 3 times), and the new cursor is saved only once `has_more` is false.
+ * Pages are written as they arrive. Every write is idempotent (upserts on `(account_id, source_id)`, deletes by
+ * id), so replaying pages after a restart ends in the same rows. Saving no cursor per page means a run cut off by
+ * the 300-second limit redoes its pages next time instead of resuming midway; at 500 rows a page even 2 years of
+ * history is a handful of pages, so the replay is cheap, and a mid-loop cursor that Plaid may later reject is
+ * never stored.
+ */
 async function syncTransactions(db: AdminClient, item: Item, accountMap: Map<string, string>) {
   const plaid = plaidClient();
   const wallet = /venmo|paypal|cash ?app/i.test(item.institution_name ?? "");
-  let cursor = item.transactions_cursor ?? undefined;
-  let added = 0, modified = 0, removed = 0;
-  let hasMore = true;
+  const startCursor = item.transactions_cursor ?? undefined;
   let earliest: string | null = null;
 
-  while (hasMore) {
-    const { data } = await plaid.transactionsSync({
-      access_token: item.access_token,
-      cursor,
-      count: 500,
-      options: { include_personal_finance_category: true, include_original_description: true },
-    });
+  for (let attempt = 1; ; attempt++) {
+    let cursor = startCursor;
+    let added = 0, modified = 0, removed = 0;
+    let hasMore = true;
+    try {
+      while (hasMore) {
+        const { data } = await plaid.transactionsSync({
+          access_token: item.access_token,
+          cursor,
+          count: 500,
+          options: { include_personal_finance_category: true, include_original_description: true },
+        });
 
-    // Accounts may appear mid-stream (new accounts on the item).
-    for (const a of data.accounts) if (!accountMap.has(a.account_id)) {
-      const m = await upsertAccounts(db, item, [a as unknown as AccountBase]);
-      for (const [k, v] of m) accountMap.set(k, v);
+        // Accounts may appear mid-stream (new accounts on the item).
+        for (const a of data.accounts) if (!accountMap.has(a.account_id)) {
+          const m = await upsertAccounts(db, item, [a as unknown as AccountBase]);
+          for (const [k, v] of m) accountMap.set(k, v);
+        }
+
+        const upserts = [...data.added, ...data.modified]
+          .filter((t) => accountMap.has(t.account_id))
+          .map((t) => toTxnRow(t, accountMap.get(t.account_id)!, wallet));
+        for (let i = 0; i < upserts.length; i += 200) {
+          const chunk = upserts.slice(i, i + 200);
+          const { error } = await db.from("transactions").upsert(chunk, { onConflict: "account_id,source_id" });
+          if (error) throw error;
+        }
+        for (const t of data.added) if (!earliest || t.date < earliest) earliest = t.date;
+        added += data.added.length;
+        modified += data.modified.length;
+
+        if (data.removed.length) {
+          const ids = data.removed.map((r) => r.transaction_id);
+          const { error } = await db.from("transactions").delete().in("source_id", ids).eq("source", "plaid");
+          if (error) throw error;
+          removed += data.removed.length;
+        }
+
+        cursor = data.next_cursor;
+        hasMore = data.has_more;
+      }
+    } catch (e: unknown) {
+      if (plaidCode(e) !== "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" || attempt >= 3) throw e;
+      continue;
     }
-
-    const upserts = [...data.added, ...data.modified]
-      .filter((t) => accountMap.has(t.account_id))
-      .map((t) => toTxnRow(t, accountMap.get(t.account_id)!, wallet));
-    for (let i = 0; i < upserts.length; i += 200) {
-      const chunk = upserts.slice(i, i + 200);
-      const { error } = await db.from("transactions").upsert(chunk, { onConflict: "account_id,source_id" });
-      if (error) throw error;
-    }
-    for (const t of data.added) if (!earliest || t.date < earliest) earliest = t.date;
-    added += data.added.length;
-    modified += data.modified.length;
-
-    if (data.removed.length) {
-      const ids = data.removed.map((r) => r.transaction_id);
-      const { error } = await db.from("transactions").delete().in("source_id", ids).eq("source", "plaid");
-      if (error) throw error;
-      removed += data.removed.length;
-    }
-
-    cursor = data.next_cursor;
-    hasMore = data.has_more;
-    // Persist cursor after each page so a crash mid-way is resumable.
-    await db.from("plaid_items").update({ transactions_cursor: cursor }).eq("id", item.id);
+    const { error } = await db.from("plaid_items").update({ transactions_cursor: cursor ?? null }).eq("id", item.id);
+    if (error) throw error;
+    return { added, modified, removed, earliest };
   }
-  return { added, modified, removed, earliest };
 }
 
 async function upsertSecurities(db: AdminClient, securities: Security[]): Promise<Map<string, string>> {
@@ -310,8 +333,16 @@ async function syncLiabilities(db: AdminClient, item: Item, accountMap: Map<stri
   }
 }
 
+/**
+ * Warnings a webhook recorded that a successful sync does not settle: the owner still has to renew consent or add
+ * the new accounts in update mode. Only that flow (`/api/plaid/repair`) or a LOGIN_REPAIRED webhook clears them.
+ */
+const STICKY_CODES = ["PENDING_EXPIRATION", "PENDING_DISCONNECT", "NEW_ACCOUNTS_AVAILABLE"];
+
 /** Sync one Item end to end: accounts, transactions, investments, liabilities, transfers, categorization. */
-export async function syncItem(db: AdminClient, stored: Item, trigger: "manual" | "cron" | "link" = "manual"): Promise<SyncResult> {
+export async function syncItem(
+  db: AdminClient, stored: Item, trigger: "manual" | "cron" | "link" | "webhook" = "manual",
+): Promise<SyncResult> {
   const item = { ...stored };
   const { data: run } = await db.from("sync_runs").insert({ plaid_item_id: item.id, trigger }).select("id").single();
   const result: SyncResult = { item_id: item.item_id, institution: item.institution_name, added: 0, modified: 0, removed: 0, holdings: 0, categorized: 0, transfers: 0, reimbursements: 0 };
@@ -320,6 +351,9 @@ export async function syncItem(db: AdminClient, stored: Item, trigger: "manual" 
     item.access_token = openToken(stored.access_token);
     const { data: acct } = await plaidClient().accountsGet({ access_token: item.access_token });
     const accountMap = await upsertAccounts(db, item, acct.accounts);
+    // /accounts/get returns the same Item object as /item/get, so the consent date is refreshed for free.
+    await db.from("plaid_items").update({ consent_expires_at: acct.item.consent_expiration_time ?? null })
+        .eq("id", item.id);
 
     const tx = await syncTransactions(db, item, accountMap);
     result.added = tx.added; result.modified = tx.modified; result.removed = tx.removed;
@@ -358,7 +392,10 @@ export async function syncItem(db: AdminClient, stored: Item, trigger: "manual" 
       if (locked) await db.from("analytics_cache").delete().eq("key", LOCK_KEY);
     }
 
-    await db.from("plaid_items").update({ last_synced_at: new Date().toISOString(), status: "active", error_code: null, error_message: null }).eq("id", item.id);
+    // The row is read again by the filter, so a warning a webhook stored during this sync is kept too.
+    await db.from("plaid_items").update({ last_synced_at: new Date().toISOString() }).eq("id", item.id);
+    await db.from("plaid_items").update({ status: "active", error_code: null, error_message: null }).eq("id", item.id)
+        .or(`error_code.is.null,error_code.not.in.(${STICKY_CODES.join(",")})`);
     if (run) await db.from("sync_runs").update({ finished_at: new Date().toISOString(), status: "ok", added: tx.added, modified: tx.modified, removed: tx.removed, categorized: cat.categorized }).eq("id", run.id);
   } catch (e: unknown) {
     const err = e as { response?: { data?: { error_code?: string; error_message?: string } }; message?: string };

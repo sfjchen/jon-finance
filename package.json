@@ -19,7 +19,9 @@
     "test": "for f in scripts/test-*.ts; do tsx \"$f\" > /dev/null || exit 1; echo \"ok $f\"; done",
     "seal:tokens": "tsx scripts/seal-tokens.ts",
     "purge:sandbox": "tsx scripts/purge-sandbox.ts",
-    "mcp": "tsx mcp/server.ts"
+    "mcp": "tsx mcp/server.ts",
+    "plaid:webhooks": "tsx scripts/set-webhooks.ts",
+    "backup": "tsx scripts/backup.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

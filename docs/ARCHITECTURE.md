@@ -35,7 +35,7 @@ Single-user, read-only personal finance insights app. Data flows one way: instit
 
 Every transaction passes through the same stages regardless of source. Stages are idempotent and re-runnable.
 
-1. **Acquire.** Plaid `transactions/sync` with a stored cursor per Item (added / modified / removed). Investment accounts additionally call `investments/holdings/get` and `investments/transactions/get`. Credit accounts call `liabilities/get` for statement close, due date, last statement balance, APRs. CSV uploads go through a per-institution parser in `lib/importers/<institution>.ts` that yields the same `NormalizedTxn` shape.
+1. **Acquire.** Plaid `transactions/sync` with a stored cursor per Item (added / modified / removed). The cursor is saved only once `has_more` is false; on `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION` the loop restarts from the cursor it began with (up to 3 times), and replayed pages are harmless because every write is idempotent. Each sync also refreshes `plaid_items.consent_expires_at` from the Item that `/accounts/get` returns. Investment accounts additionally call `investments/holdings/get` and `investments/transactions/get`. Credit accounts call `liabilities/get` for statement close, due date, last statement balance, APRs. CSV uploads go through a per-institution parser in `lib/importers/<institution>.ts` that yields the same `NormalizedTxn` shape.
 2. **Normalize.** Signed amount convention: **negative = money leaves the account, positive = money arrives**, for every account type (Plaid's sign is inverted on ingest). Dates are `posted_date` (authoritative) and `authorized_date`. `raw_description` is kept verbatim; `merchant_norm` is a cleaned key (uppercase, strip store numbers, dates, `SQ *`, `TST*`, trailing city/state).
 3. **Dedupe.** Upsert on `(account_id, source_id)`. Plaid `transaction_id` is the source_id for Plaid rows; CSV rows use `sha256(account_id | posted_date | amount | raw_description | row_ordinal_within_day)`. When Plaid history and a CSV backfill overlap, a second pass matches `(account_id, amount, posted_date ± 3 days, fuzzy description)` and marks the CSV row `superseded_by` the Plaid row so it is excluded from analytics but kept for audit.
 4. **Transfers.** Pair opposite-sign equal amounts across the user's own accounts within ± 5 days (card payments, Venmo cash-outs, brokerage deposits, savings moves). Both legs get `is_transfer = true` and a shared `transfer_group_id`, and are excluded from income and spending. Bank-side `VENMO` / `PAYPAL` lines whose counterpart exists in the Venmo/PayPal feed are transfers; unmatched ones stand as real spend/income. Credit-card payments are `LOAN_PAYMENTS.CREDIT_CARD_PAYMENT`, shown separately, never as spending.
@@ -72,6 +72,7 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 - Supabase Auth magic link; `proxy.ts` refreshes the session and redirects unauthenticated requests to `/login`; the dashboard layout additionally rejects any session whose email is not in `ALLOWED_EMAIL`.
 - Browser only ever holds the anon key + the user's JWT; RLS makes every table owner-only.
 - Pipeline routes (`/api/sync`, `/api/import/*`, `/api/plaid/*`) run server-side with the service role and require either an owner session or the `CRON_SECRET` bearer header.
+- `POST /api/plaid/webhook` is the one public route: it verifies the `Plaid-Verification` JWT (ES256 only, key by `kid` from `/webhook_verification_key/get` cached in memory, `iat` at most 5 minutes old, constant-time compare of the body SHA-256) in `src/lib/plaid-webhook.ts` and answers 401 without touching data otherwise.
 - Plaid access tokens never leave the server. Products requested: `transactions`, `investments`, `liabilities` only (no `auth`, no `transfer`, no `payment_initiation`).
 - No financial data in git: `.gitignore` blocks `data/`, `*.csv`, `*.ofx`, `*.qfx`, `*.pdf`, `*.db`. Secrets live in `.env.local` and Vercel env.
 - LLM calls receive `merchant_norm`, amount bucket, account kind, and the category list. Never account numbers, names, or notes.
@@ -83,7 +84,7 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 | `/` | Net-worth hero, KPI strip, review-queue button, "Anything look off?" card (duplicates, fees, price increases, large charges, categories running hot), 6-month cash-flow bars, recent | done except upcoming recurring and narrative card |
 | `/transactions` | Table, filters, inline category picker, review queue. Drill-through target for every other page: `?month=YYYY-MM`, `?category=<id>` (a primary id covers its children, `none` = uncategorized), `?merchant=<merchant_norm>`, `?q=` | done |
 | `/reimbursements` | Still owed per purchase and per person, review queue for suggested links, unlinked repayments with manual linking | done |
-| `/accounts` | Accounts by institution, balances, Link button, CSV upload | slice |
+| `/accounts` | Accounts by institution, balances, Link button, CSV upload; a connection that needs attention (sign-in, webhook warning, consent ending within 30 days, sync stopped) shows 1 plain line and a Fix button (update mode, then `/api/plaid/repair` resets and syncs it). The home page's "Anything look off?" card links here with a sync health line | slice |
 | `/cash-flow` | Month KPIs, category breakdown with drift flags, 12-month trend, 50/30/20, largest purchases; every number links to its rows | done (no Sankey, no MAD anomalies) |
 | `/recurring` | Detected subscriptions and bills, upcoming 14 days, price increases, stopped series | done |
 | `/cards` | Balance, utilization, due dates from Plaid liabilities; which-card matrix; reward leak over 90 days | done (no Discover activation or cap tracking) |
@@ -96,6 +97,8 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 
 - `0 12 * * *` → `GET /api/sync` (all Items; also keeps Supabase awake).
 - Manual "Sync now" button calls the same route with the owner session.
+- Plaid webhooks (`/api/plaid/webhook`): `TRANSACTIONS SYNC_UPDATES_AVAILABLE`, `HOLDINGS` and `INVESTMENTS_TRANSACTIONS DEFAULT_UPDATE` sync that Item after the 200 (`sync_runs.trigger = 'webhook'`); `ITEM` webhooks set `status`, `error_code` and a plain `error_message`. New Items get the URL at link time in production; `npm run plaid:webhooks -- --yes` sets it on existing ones.
+- Local backup (LaunchAgent `local.jon-finance-backup`, daily 03:30 on this Mac): `npm run backup` then `npm run backup -- --verify` in the main checkout, writing `~/dev/backups/jon-finance/YYYY-MM-DD.json.gz` (newest 30 kept, mode 600), log in `~/dev/logs/jon-finance-backup.log`.
 
 ## 6. Build phases
 

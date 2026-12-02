@@ -1,11 +1,14 @@
 /**
  * Accounts page: every linked account on 1 screen. The totals share the title's line, each bank
  * connection is a chip with its sync state, and the accounts sit in 3 side-by-side groups (cash,
- * cards, investments) of compact rows, so nothing needs scrolling at a normal desktop height.
+ * cards, investments) of compact rows, so nothing needs scrolling at a normal desktop height. A connection that
+ * needs the owner (broken sign-in, a webhook warning, consent ending within 30 days) gets a Fix button on its chip
+ * and 1 line of plain text under the chips.
  */
 import { requireOwner } from "@/lib/auth";
 import { money, moneyCompact, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { itemHealth } from "@/lib/item-health";
 import { Section } from "@/components/section";
 import { PlaidLinkButton } from "./plaid-link-button";
 import { SyncButton } from "./sync-button";
@@ -42,7 +45,7 @@ export default async function AccountsPage() {
   const [{ data: items }, { data: accounts }, { data: running }, { data: cards }] = await Promise.all([
     supabase.from("plaid_items")
         .select(`id, item_id, institution_id, institution_name, institution_logo, institution_color, status,
-            error_message, last_synced_at`)
+            error_code, error_message, consent_expires_at, last_synced_at`)
         .order("created_at"),
     supabase.from("accounts")
         .select(`id, plaid_item_id, card_id, name, mask, kind, current_balance, available_balance, credit_limit,
@@ -56,6 +59,7 @@ export default async function AccountsPage() {
   const linked = (items ?? []).flatMap((i) => (i.institution_id && i.status !== "removed" ? [i.institution_id] : []));
   const itemById = new Map((items ?? []).map((i) => [i.id, i]));
   const cardName = new Map((cards ?? []).map((c) => [c.id, c.name]));
+  const health = new Map((items ?? []).map((i) => [i.id, itemHealth(i)]));
   const all = accounts ?? [];
   const sum = (kinds: readonly string[]) =>
     all.filter((a) => kinds.includes(a.kind)).reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
@@ -104,6 +108,7 @@ export default async function AccountsPage() {
         <ul className="flex flex-wrap gap-1.5">
           {(items ?? []).map((item) => {
             const state = syncing.has(item.id) ? "syncing" : item.status === "active" ? "ok" : "broken";
+            const fix = state !== "syncing" && health.get(item.id)?.fixable;
             return (
               <li
                 key={item.id}
@@ -111,7 +116,7 @@ export default async function AccountsPage() {
                     (item.last_synced_at ? `Synced ${shortDate(item.last_synced_at)}` : "Never synced")}
                 className={cn(
                   "flex items-center gap-1.5 rounded-full border bg-card py-0.5 pl-1 pr-2.5 text-[13px]",
-                  state === "broken" ? "border-destructive/50" : "border-border",
+                  state === "broken" ? "border-destructive/50" : fix ? "border-warn/60" : "border-border",
                 )}
               >
                 <Logo item={item} />
@@ -125,9 +130,21 @@ export default async function AccountsPage() {
                   {state === "ok" ? (item.last_synced_at ? shortDate(item.last_synced_at) : "new") :
                       state === "syncing" ? "syncing" : item.status.replace("_", " ")}
                 </span>
-                {state === "broken" ? <PlaidLinkButton itemId={item.item_id} label="Fix" /> : null}
+                {fix ? <PlaidLinkButton itemId={item.item_id} label="Fix" /> : null}
               </li>
             );
+          })}
+        </ul>
+      ) : null}
+      {(items ?? []).some((i) => health.get(i.id)) ? (
+        <ul className="space-y-0.5 text-xs">
+          {(items ?? []).flatMap((i) => {
+            const h = health.get(i.id);
+            return h ? [(
+              <li key={i.id} className={i.status === "active" ? "text-muted-foreground" : "text-destructive"}>
+                <span className="font-medium">{i.institution_name ?? "Institution"}</span> - {h.text}
+              </li>
+            )] : [];
           })}
         </ul>
       ) : null}
