@@ -8,7 +8,7 @@ import { notPerson } from "@/lib/reimbursements/p2p";
 import {
   calibrateCategories, fileGuess, guessP2P, learnP2P, p2pOf, type Learned, type MatchTxn,
 } from "@/lib/reimbursements/match";
-import { buildContext, type Tally } from "@/lib/reimbursements/context";
+import { buildContext, refile, type Tally } from "@/lib/reimbursements/context";
 import { loadMatchTxns } from "@/lib/pipeline/reimbursements";
 import { isoDate } from "@/lib/format";
 import type { Tables } from "@/types/database";
@@ -17,7 +17,7 @@ type Txn = Pick<
   Tables<"transactions">,
   "id" | "account_id" | "amount" | "raw_description" | "merchant_raw" | "merchant_norm" | "merchant_id" |
   "category_id" | "category_source" | "plaid_pfc_primary" | "plaid_pfc_detailed" | "plaid_pfc_confidence" | "is_transfer" | "needs_review" | "raw" |
-  "category_confidence" | "posted_date" | "authorized_date"
+  "category_confidence" | "posted_date" | "authorized_date" | "pending"
 >;
 type Rule = Tables<"category_rules">;
 type Merchant = Pick<Tables<"merchants">, "id" | "normalized_name" | "display_name" | "category_id" | "source" | "confidence" | "locked">;
@@ -65,7 +65,7 @@ const PERSON_LINE = /\b(apple cash|cash ?app|square cash|venmo|paypal|zelle)\b.*
  * Person-to-person rows (Venmo, Zelle) stop at their own step: a friend's name is not a merchant and never goes to the LLM.
  * `p2pOnly` touches person-to-person rows alone (no merchant cache writes, no LLM): the review page runs it after each
  * owner decision, so what the engine just learned files the payments it is now sure about. `learning` skips
- * reloading 2 years of rows; the rows this call categorizes are added to its context. A wallet row that is
+ * reloading 2 years of rows; the rows this call categorizes are added to its context and refiled into it. A wallet row that is
  * neither a payment to a person nor tied to a merchant waits for review instead of going to the LLM. Rows whose
  * category would not change are not rewritten, so a suggestion waiting for review is written once.
  */
@@ -74,7 +74,7 @@ export async function categorizePending(
 ) {
   const query = db
     .from("transactions")
-    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw, category_confidence, posted_date, authorized_date")
+    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw, category_confidence, posted_date, authorized_date, pending")
     .is("superseded_by", null)
     .order("posted_date", { ascending: false })
     .limit(2000);
@@ -98,10 +98,11 @@ export async function categorizePending(
     institution: accountById.get(id)?.institution_name ?? "", account_kind: accountById.get(id)?.kind ?? "other",
   });
   const known = new Set(history.map((h) => h.id));
-  const ctx = buildContext([...history, ...txns.filter((t) => !known.has(t.id)).map((t): MatchTxn => ({
+  const rows = txns.map((t): MatchTxn => ({
     ...t, ...acctOf(t.account_id), amount: Number(t.amount),
     category_confidence: t.category_confidence === null ? null : Number(t.category_confidence),
-  }))]);
+  }));
+  const ctx = buildContext([...history, ...rows.filter((r) => !known.has(r.id))]);
 
   type Update = { id: string; category_id: string | null; category_source: Txn["category_source"]; category_confidence: number | null; merchant_id: string | null; needs_review: boolean; is_transfer?: boolean; is_excluded?: boolean };
   const updates: Update[] = [];
@@ -265,5 +266,14 @@ export async function categorizePending(
     await db.from("category_rules").update({ hit_count: (data?.hit_count ?? 0) + hits }).eq("id", ruleId);
   }
 
+  // A sync passes 1 `learning` to every Item. The rows filed here replace their stale copies in its history, so
+  // the next Item's context (events, per-person history) sees them as filed. Pending and excluded rows stay out,
+  // as `loadMatchTxns` leaves them out. `learned` and `calib` stand: they read owner decisions and LLM-filed
+  // payments to people, and this call makes neither (a payment to a person stops before the LLM step).
+  if (opts.learning) {
+    const upd = new Map(updates.map((u) => [u.id, u]));
+    const gone = new Set(txns.filter((t) => t.pending || upd.get(t.id)?.is_excluded).map((t) => t.id));
+    opts.learning.history = refile(history, rows.map((r) => ({ ...r, ...upd.get(r.id) })), gone);
+  }
   return { categorized: changed.length, llm: llmCount, review };
 }

@@ -4,7 +4,7 @@ import type { AccountBase, Transaction as PlaidTransaction, Holding, Security, I
 import { plaidClient } from "@/lib/plaid";
 import type { AdminClient } from "@/lib/supabase/admin";
 import { normalizeMerchant } from "@/lib/pipeline/normalize";
-import { categorizePending } from "@/lib/pipeline/categorize";
+import { categorizePending, loadLearning, type Learning } from "@/lib/pipeline/categorize";
 import { detectTransfers } from "@/lib/pipeline/transfers";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { walletLine } from "@/lib/reimbursements/match";
@@ -388,10 +388,12 @@ export async function closeStaleRuns(db: AdminClient): Promise<void> {
 /**
  * Syncs 1 Item end to end: accounts, transactions, investments, liabilities, transfers, categorization. A caller
  * that answers before the sync (link, webhook) passes the `sync_runs` id it already inserted as `runId`, so the
- * Accounts page shows the run as soon as it reloads.
+ * Accounts page shows the run as soon as it reloads. `shared` carries the categorizer's learning across the Items
+ * of 1 run: the first categorize step loads it, and later ones reuse it. Without it, this Item loads its own.
  */
 export async function syncItem(
   db: AdminClient, stored: Item, trigger: "manual" | "cron" | "link" | "webhook" = "manual", runId?: string,
+  shared?: { learning?: Learning },
 ): Promise<SyncResult> {
   const item = { ...stored };
   await closeStaleRuns(db);
@@ -433,17 +435,18 @@ export async function syncItem(
 
     // Banks linked back to back take turns here. A run that waited the whole window skips these stages; the
     // next sync catches up, since categorization takes every uncategorized row.
-    const shared = await withPipelineLock(db, async () => {
+    const ran = await withPipelineLock(db, async () => {
       const since = tx.earliest ?? daysAgo(45);
       const tr = await detectTransfers(db, since);
       result.transfers = tr.paired;
-      const cat = await categorizePending(db);
+      if (shared) shared.learning ??= await loadLearning(db);
+      const cat = await categorizePending(db, { learning: shared?.learning });
       result.categorized = cat.categorized;
       const rb = await detectReimbursements(db, since);
       result.reimbursements = rb.suggested + rb.confirmed;
       return true;
     });
-    if (!shared) notes.push("transfers, categories and reimbursements skipped: another sync held the lock");
+    if (!ran) notes.push("transfers, categories and reimbursements skipped: another sync held the lock");
 
     // The error is cleared only while the row still holds the code this sync started with, so an error or warning
     // a webhook stored meanwhile stays; a sticky warning is never cleared here.
@@ -478,12 +481,12 @@ export async function syncItem(
   return result;
 }
 
-/** Syncs every Item that is not removed, 1 after another. */
+/** Syncs every Item that is not removed, 1 after another, loading the categorizer's learning once for all. */
 export async function syncAllItems(db: AdminClient, trigger: "manual" | "cron" = "manual"): Promise<SyncResult[]> {
   const { data: items, error } = await db.from("plaid_items").select("*").neq("status", "removed");
   if (error) throw error;
-  const out: SyncResult[] = [];
-  for (const item of items ?? []) out.push(await syncItem(db, item, trigger));
+  const out: SyncResult[] = [], shared: { learning?: Learning } = {};
+  for (const item of items ?? []) out.push(await syncItem(db, item, trigger, undefined, shared));
   return out;
 }
 
