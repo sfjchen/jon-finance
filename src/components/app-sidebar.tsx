@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  LayoutDashboard, ArrowLeftRight, Waves, CreditCard, HandCoins, TrendingUp, Landmark, Repeat, Settings, Search, Wallet, Moon, Sun, LogOut,
+  LayoutDashboard, ArrowLeftRight, Waves, CreditCard, HandCoins, TrendingUp, Landmark, Repeat, Settings, Search, Wallet, Moon, Sun, LogOut, Menu,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,10 @@ export const GROUPS = [
 ] as const;
 export const NAV = GROUPS.flatMap((g) => [...g.items]);
 
-const MOBILE = ["/", "/transactions", "/cards", "/investments", "/accounts"];
+const MOBILE = ["/", "/transactions", "/cash-flow", "/investments"];
+
+/** Opens the ⌘K menu, which lists every page, for the sidebar search box and the phone bar's More button. */
+const openPalette = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
 
 export function AppSidebar({ email }: { email: string }) {
   const pathname = usePathname();
@@ -53,7 +56,7 @@ export function AppSidebar({ email }: { email: string }) {
         <nav className="flex-1 px-3 py-3 space-y-4 overflow-y-auto">
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}
+            onClick={openPalette}
             className="flex w-full items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <Search className="size-4" strokeWidth={1.75} /> Search
@@ -100,6 +103,13 @@ export function AppSidebar({ email }: { email: string }) {
             {label}
           </Link>
         ))}
+        <button
+          type="button" onClick={openPalette}
+          className="flex min-w-11 flex-col items-center gap-0.5 px-3 py-1.5 text-[10px] text-muted-foreground"
+        >
+          <Menu className="size-5" strokeWidth={1.75} />
+          More
+        </button>
       </nav>
     </>
   );
