@@ -1,7 +1,11 @@
+/**
+ * Dashboard shell: the owner check, the sidebar, the ⌘K menu and the centered content column.
+ */
 import { requireOwner } from "@/lib/auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { CommandMenu } from "@/components/command-menu";
 
+/** Renders the shell around every dashboard page. */
 export default async function DashboardLayout({ children }: LayoutProps<"/">) {
   const { user } = await requireOwner();
   return (

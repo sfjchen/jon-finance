@@ -1,10 +1,17 @@
+/**
+ * Home: net worth with its 30-day change and trend (the whole hero opens Net worth), the latest month's spending,
+ * income and net against the month before, the review queue, 6 months of income and spending bars (each opens
+ * that month's cash flow), the "Anything look off?" findings and the most recent transactions.
+ */
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
 import { addDays } from "@/lib/analytics/recurring";
 import { findLookOffs } from "@/lib/analytics/checks";
 import { loadLedger } from "@/lib/analytics/ledger";
+import { changeSince } from "@/lib/analytics/net-worth";
 import { itemHealth } from "@/lib/item-health";
 import { isoDate, money, moneyCompact, monthLabel, shortDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Amount, Delta } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
 import { Sparkline } from "@/components/sparkline";
@@ -15,134 +22,171 @@ import { Card } from "@/components/ui/card";
 
 export const dynamic = "force-dynamic";
 
-function thirtyDaysAgoIso(): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - 30);
-  return d.toISOString().slice(0, 10);
-}
-
+/** Loads balances, net-worth history, monthly totals, the review count, recent rows and findings in parallel. */
 export default async function HomePage() {
   const { supabase } = await requireOwner();
-
-  const [
-    { data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }, { count: txnCount },
-    { data: items },
-  ] = await Promise.all([
-    supabase.from("accounts").select("id, kind, current_balance, include_in_net_worth, is_active"),
-    supabase.from("v_net_worth_daily").select("as_of, net_worth, cash, invested, liabilities").order("as_of", { ascending: true }).limit(400),
-    supabase.from("v_monthly_cash_flow").select("month, income, spending, needs, wants").order("month", { ascending: false }).limit(7),
-    supabase.from("transactions").select("id", { count: "exact", head: true }).eq("needs_review", true),
-    supabase.from("v_ledger").select("id, posted_date, merchant_norm, raw_description, amount, category_name, category_color, account_name, logo_url").order("posted_date", { ascending: false }).limit(8),
-    supabase.from("transactions").select("id", { count: "exact", head: true }),
-    supabase.from("plaid_items")
-        .select("institution_name, status, error_code, error_message, consent_expires_at, last_synced_at"),
-  ]);
-
-  const active = (accounts ?? []).filter((a) => a.is_active && a.include_in_net_worth);
-  const assets = active.filter((a) => a.kind !== "credit" && a.kind !== "loan").reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
-  const liabilities = active.filter((a) => a.kind === "credit" || a.kind === "loan").reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
-  const netWorth = assets - liabilities;
-  const cash = active.filter((a) => a.kind === "depository").reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
-  const invested = active.filter((a) => a.kind === "investment").reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
-
-  const series = (nw ?? []).map((r) => Number(r.net_worth ?? 0));
-  const cutoff = thirtyDaysAgoIso();
-  const thirtyAgo = (nw ?? []).find((r) => String(r.as_of) >= cutoff);
-  const nwDelta = thirtyAgo ? netWorth - Number(thirtyAgo.net_worth ?? 0) : null;
-
-  const sorted = [...(months ?? [])].sort((a, b) => String(a.month).localeCompare(String(b.month)));
-  const thisMonth = sorted[sorted.length - 1];
-  const lastMonth = sorted[sorted.length - 2];
-  const spendDelta = thisMonth && lastMonth ? Number(thisMonth.spending ?? 0) - Number(lastMonth.spending ?? 0) : null;
-  const maxBar = Math.max(1, ...sorted.map((m) => Math.max(Number(m.income ?? 0), Number(m.spending ?? 0))));
-
-  const empty = (txnCount ?? 0) === 0;
   const today = isoDate();
-  const findings = findLookOffs(await loadLedger(supabase, addDays(today, -400)), today);
+  const [{ data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }, { data: items },
+    ledger] = await Promise.all([
+      supabase.from("accounts").select("kind, current_balance").eq("is_active", true).eq("include_in_net_worth", true),
+      supabase.from("v_net_worth_daily").select("as_of, net_worth").order("as_of", { ascending: false }).limit(400),
+      supabase.from("v_monthly_cash_flow").select("month, income, spending").order("month", { ascending: false })
+        .limit(7),
+      supabase.from("transactions").select("id", { count: "exact", head: true }).eq("needs_review", true),
+      supabase.from("v_ledger")
+        .select("id, posted_date, merchant_norm, amount, category_name, category_color")
+        .order("posted_date", { ascending: false }).limit(5),
+      supabase.from("plaid_items")
+        .select("institution_name, status, error_code, error_message, consent_expires_at, last_synced_at"),
+      loadLedger(supabase, addDays(today, -400)),
+    ]);
+
+  const sum = (kinds: string[]) => (accounts ?? []).filter((a) => kinds.includes(a.kind))
+    .reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
+  const cash = sum(["depository"]);
+  const invested = sum(["investment"]);
+  const owed = sum(["credit", "loan"]);
+  const netWorth = sum(["depository", "investment", "other"]) - owed;
+  const hist = (nw ?? []).map((r) => ({ as_of: String(r.as_of), net: Number(r.net_worth ?? 0) })).reverse();
+  const nwDelta = changeSince(hist, netWorth, today, 30);
+
+  const sorted = [...(months ?? [])].reverse().map((m) => ({
+    month: String(m.month).slice(0, 7), income: Number(m.income ?? 0), spending: Number(m.spending ?? 0),
+  }));
+  const cur = sorted.at(-1);
+  const prev = sorted.at(-2);
+  const maxBar = Math.max(1, ...sorted.slice(-6).map((m) => Math.max(m.income, m.spending)));
+  const curLabel = cur ? monthLabel(cur.month) : "this month";
+  const vsPrev = (a: number, b: number | undefined) => (b === undefined ? undefined
+    : a === b ? `same as ${monthLabel(prev!.month)}`
+    : `${moneyCompact(Math.abs(a - b))} ${a > b ? "more" : "less"} than ${monthLabel(prev!.month)}`);
+  const findings = findLookOffs(ledger, today);
   const unhealthy = (items ?? []).filter((i) => itemHealth(i)).map((i) => i.institution_name ?? "A bank");
 
   return (
     <div className="space-y-4">
-      <section className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <Link
+        href="/net-worth"
+        className={"group -mx-3 flex flex-col gap-4 rounded-xl px-3 py-2 transition-colors hover:bg-card " +
+          "md:flex-row md:items-end md:justify-between"}
+      >
         <div>
-          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Net worth</p>
-          <p className="text-4xl font-semibold tracking-tight tabular-nums mt-1">{money(netWorth)}</p>
-          <p className="text-sm text-muted-foreground mt-1 flex items-center gap-2">
-            <Delta value={nwDelta} /> <span>past 30 days</span>
-          </p>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Net worth</p>
+          <p className="mt-1 text-4xl font-semibold tabular-nums tracking-tight">{money(netWorth)}</p>
+          {nwDelta !== null ? (
+            <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+              <Delta value={nwDelta} /> <span>past 30 days</span>
+            </p>
+          ) : null}
         </div>
         <div className="flex items-center gap-4">
-          <Sparkline points={series.length ? series : [netWorth, netWorth]} width={200} height={48} />
-          <div className="text-xs text-muted-foreground space-y-0.5 tabular-nums">
-            <div>Cash <span className="text-foreground">{moneyCompact(cash)}</span></div>
-            <div>Invested <span className="text-foreground">{moneyCompact(invested)}</span></div>
-            <div>Owed <span className="text-foreground">{moneyCompact(liabilities)}</span></div>
-          </div>
+          <Sparkline points={hist.length > 1 ? hist.map((p) => p.net) : [netWorth, netWorth]} width={200} height={48} />
+          <dl className="grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
+            {([["Cash", cash], ["Invested", invested], ["Owed", owed]] as const).map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd className="text-right">{moneyCompact(v)}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
-      </section>
+      </Link>
 
-      {empty ? (
+      {sorted.length === 0 && (recent ?? []).length === 0 ? (
         <Card className="p-6 shadow-none">
           <h2 className="font-medium">No data yet</h2>
-          <p className="text-sm text-muted-foreground mt-1">Link your first account to start syncing transactions, balances and holdings.</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Link your first account to start syncing transactions, balances and holdings.
+          </p>
           <Button asChild className="mt-4"><Link href="/accounts">Go to Accounts</Link></Button>
         </Card>
       ) : null}
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile label="Spent this month" value={moneyCompact(thisMonth?.spending ?? 0)} sub={spendDelta !== null ? <Delta value={-spendDelta} className="text-xs" /> : "vs last month"} />
-        <KpiTile label="Income this month" value={moneyCompact(thisMonth?.income ?? 0)} sub={thisMonth ? monthLabel(String(thisMonth.month)) : undefined} />
-        <KpiTile label="Net cash flow" value={moneyCompact(Number(thisMonth?.income ?? 0) - Number(thisMonth?.spending ?? 0))} sub="income − spending" />
-        <KpiTile label="To review" value={reviewCount ?? 0} sub={<Link href="/transactions?review=1" className="underline underline-offset-2">open queue</Link>} />
+        <KpiTile
+          label={`Spent in ${curLabel}`} value={moneyCompact(cur?.spending ?? 0)}
+          sub={cur ? vsPrev(cur.spending, prev?.spending) : undefined}
+        />
+        <KpiTile
+          label={`Income in ${curLabel}`} value={moneyCompact(cur?.income ?? 0)}
+          sub={cur ? vsPrev(cur.income, prev?.income) : undefined}
+        />
+        <KpiTile
+          label="Net cash flow" value={<Amount value={(cur?.income ?? 0) - (cur?.spending ?? 0)} />}
+          sub="income minus spending"
+        />
+        <Link
+          href="/transactions?review=1" className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <KpiTile
+            label="To review" value={reviewCount ?? 0} className="h-full transition-colors hover:border-foreground/20"
+            sub={reviewCount ? "uncategorized or flagged · open queue" : "all caught up"}
+          />
+        </Link>
       </section>
 
       <section className="grid gap-4 lg:grid-cols-3">
-        <Card className="p-4 shadow-none">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-medium">Cash flow, last 6 months</h2>
-            <span className="text-xs text-muted-foreground flex items-center gap-3">
-              <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-up" />income</span>
-              <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-primary" />spending</span>
-            </span>
-          </div>
-          <div className="mt-4 grid grid-cols-6 gap-2 items-end h-40">
-            {sorted.slice(-6).map((m) => {
-              const inc = Number(m.income ?? 0), sp = Number(m.spending ?? 0);
-              return (
-                <div key={String(m.month)} className="flex flex-col items-center gap-1 h-full justify-end">
-                  <div className="flex items-end gap-1 h-full w-full justify-center">
-                    <div className="w-3 rounded-sm bg-up" style={{ height: `${(inc / maxBar) * 100}%` }} title={`Income ${money(inc)}`} />
-                    <div className="w-3 rounded-sm bg-primary" style={{ height: `${(sp / maxBar) * 100}%` }} title={`Spending ${money(sp)}`} />
-                  </div>
-                  <span className="text-[10px] text-muted-foreground">{monthLabel(String(m.month))}</span>
-                </div>
-              );
-            })}
-            {sorted.length === 0 ? <p className="col-span-6 text-sm text-muted-foreground self-center text-center">No months yet.</p> : null}
+        <Card className="gap-0 p-4 shadow-none">
+          <h2 className="text-sm font-medium">Cash flow</h2>
+          <p className="mt-0.5 flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-up" />income</span>
+            <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-primary" />spending</span>
+          </p>
+          <div className="mt-4 grid h-40 grid-cols-6 items-end gap-1">
+            {sorted.slice(-6).map((m) => (
+              <Link
+                key={m.month} href={`/cash-flow?month=${m.month}`}
+                title={`${monthLabel(m.month)}: income ${money(m.income)}, spending ${money(m.spending)}`}
+                className={"group/bar flex h-full flex-col items-center justify-end gap-1 rounded-md pt-1 " +
+                  "hover:bg-muted/60"}
+              >
+                <span className="flex h-full w-full items-end justify-center gap-1">
+                  {[[m.income, "bg-up"], [m.spending, "bg-primary"]].map(([v, c]) => (
+                    <span
+                      key={c as string} className={cn("w-3 rounded-sm motion-safe:animate-grow", c)}
+                      style={{ height: `${((v as number) / maxBar) * 100}%` }}
+                    />
+                  ))}
+                </span>
+                <span className="text-[10px] text-muted-foreground group-hover/bar:text-foreground">
+                  {monthLabel(m.month)}
+                </span>
+              </Link>
+            ))}
+            {sorted.length === 0 ? (
+              <p className="col-span-6 self-center text-center text-sm text-muted-foreground">No months yet.</p>
+            ) : null}
           </div>
         </Card>
 
         <LookOffCard findings={findings} max={4} unhealthy={unhealthy} />
 
-        <Card className="p-4 shadow-none">
+        <Card className="gap-0 p-4 shadow-none">
           <div className="flex items-baseline justify-between">
             <h2 className="text-sm font-medium">Recent</h2>
-            <Link href="/transactions" className="text-xs text-muted-foreground underline underline-offset-2">all transactions</Link>
+            <Link href="/transactions" className="text-xs text-muted-foreground hover:text-foreground">all →</Link>
           </div>
           <ul className="mt-3 divide-y divide-border">
-            {(recent ?? []).slice(0, 5).map((t) => (
-              <li key={t.id} className="flex items-center justify-between gap-3 py-2">
-                <div className="min-w-0">
-                  <p className="text-sm truncate">{t.merchant_norm}</p>
-                  <p className="text-xs text-muted-foreground flex items-center gap-2">
-                    <span>{shortDate(String(t.posted_date))}</span>
-                    <CategoryBadge name={t.category_name} color={t.category_color} />
-                  </p>
-                </div>
-                <Amount value={t.amount} className="text-sm" />
+            {(recent ?? []).map((t) => (
+              <li key={t.id}>
+                <Link
+                  href={`/transactions?merchant=${encodeURIComponent(String(t.merchant_norm))}`}
+                  className="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-2 hover:bg-muted/50"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm">{t.merchant_norm}</span>
+                    <span className="flex min-w-0 items-center gap-2 overflow-hidden text-xs text-muted-foreground">
+                      <span className="shrink-0">{shortDate(String(t.posted_date))}</span>
+                      <CategoryBadge name={t.category_name} color={t.category_color} />
+                    </span>
+                  </span>
+                  <Amount value={t.amount} className="shrink-0 text-sm" />
+                </Link>
               </li>
             ))}
-            {(recent ?? []).length === 0 ? <li className="py-6 text-sm text-muted-foreground text-center">Nothing yet.</li> : null}
+            {(recent ?? []).length === 0 ? (
+              <li className="py-6 text-center text-sm text-muted-foreground">Nothing yet.</li>
+            ) : null}
           </ul>
         </Card>
       </section>

@@ -5,13 +5,16 @@
  */
 import type { LedgerRow } from "@/lib/analytics/ledger";
 import { addDays, dayDiff, detectRecurring, isOutflow, median, merchantHref } from "@/lib/analytics/recurring";
-import { money } from "@/lib/format";
+import { money, shortDate } from "@/lib/format";
 
 export type FindingKind = "duplicate" | "fee" | "price" | "large" | "pace";
 
 export interface Finding {
   kind: FindingKind;
+  /** A full sentence for text (the MCP tool, reports), e.g. "Large charge: AMAZON". */
   title: string;
+  /** The merchant or category alone, for the home card, which shows the kind as a label. */
+  subject: string;
   detail: string;
   /** Positive dollars the finding is about. */
   amount: number;
@@ -59,9 +62,10 @@ export function findLookOffs(rows: LedgerRow[], today: string): Finding[] {
       }
       if (run.length > 1) {
         out.push({
-          kind: "duplicate", title: `Possible duplicate: ${run[0].merchant_norm}`, amount: -run[0].net,
-          detail: `${run.length} charges of ${money(-run[0].net)} between ${run[0].posted_date} and ` +
-            run[run.length - 1].posted_date,
+          kind: "duplicate", title: `Possible duplicate: ${run[0].merchant_norm}`,
+          subject: run[0].merchant_norm, amount: -run[0].net,
+          detail: `${run.length} charges of ${money(-run[0].net)} between ${shortDate(run[0].posted_date)} and ` +
+            shortDate(run[run.length - 1].posted_date),
           href: merchantHref(run[0].merchant_norm),
         });
       }
@@ -77,9 +81,9 @@ export function findLookOffs(rows: LedgerRow[], today: string): Finding[] {
   for (const [m, g] of fees) {
     const sum = g.reduce((t, r) => t - r.net, 0);
     out.push({
-      kind: "fee", title: `Fee or interest: ${m}`, amount: sum, href: merchantHref(m),
+      kind: "fee", title: `Fee or interest: ${m}`, subject: m, amount: sum, href: merchantHref(m),
       detail: `${g.length} charge${g.length > 1 ? "s" : ""} totaling ${money(sum)}, ` +
-        `last on ${g[g.length - 1].posted_date}`,
+        `last on ${shortDate(g[g.length - 1].posted_date)}`,
     });
   }
 
@@ -87,7 +91,7 @@ export function findLookOffs(rows: LedgerRow[], today: string): Finding[] {
   for (const s of series) {
     if (!s.creep || s.stopped || s.lastDate < start) continue;
     out.push({
-      kind: "price", title: `Price increase: ${s.merchant}`, amount: s.lastAmount - s.prior,
+      kind: "price", title: `Price increase: ${s.merchant}`, subject: s.merchant, amount: s.lastAmount - s.prior,
       href: merchantHref(s.merchant),
       detail: `${money(s.prior)} to ${money(s.lastAmount)} on a ${s.cadence} charge`,
     });
@@ -103,10 +107,11 @@ export function findLookOffs(rows: LedgerRow[], today: string): Finding[] {
       p.posted_date < r.posted_date && dayDiff(p.posted_date, r.posted_date) <= 365).map((p) => -p.net);
     if (prior.length ? a > 3 * median(prior) && a >= 50 : seasoned && a > 200) {
       out.push({
-        kind: "large", title: `Large charge: ${r.merchant_norm}`, amount: a, href: merchantHref(r.merchant_norm),
+        kind: "large", title: `Large charge: ${r.merchant_norm}`, subject: r.merchant_norm, amount: a,
+        href: merchantHref(r.merchant_norm),
         detail: prior.length
-          ? `${money(a)} on ${r.posted_date}, usually ${money(median(prior))}`
-          : `${money(a)} on ${r.posted_date}, first time seen`,
+          ? `${money(a)} on ${shortDate(r.posted_date)}, usually ${money(median(prior))}`
+          : `${money(a)} on ${shortDate(r.posted_date)}, first time seen`,
       });
     }
   }
@@ -126,7 +131,7 @@ export function findLookOffs(rows: LedgerRow[], today: string): Finding[] {
     if (avg <= 0 || v <= avg * 1.4 || v - avg <= 50) continue;
     const name = rows.find((r) => r.category_primary === c)?.category_primary_name ?? c;
     out.push({
-      kind: "pace", title: `${name} is running high`, amount: v - avg,
+      kind: "pace", title: `${name} is running high`, subject: name, amount: v - avg,
       href: `/transactions?category=${encodeURIComponent(c)}&month=${ym}`,
       detail: `${money(v)} this month so far vs ${money(avg)} usual by day ${dom}`,
     });

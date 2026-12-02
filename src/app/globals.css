@@ -5,6 +5,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --animate-grow: grow 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-rise: rise 0.25s ease-out both;
   --color-up: var(--up);
   --color-down: var(--down);
   --color-warn: var(--warn);
@@ -156,4 +158,13 @@ h1, h2 {
 }
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Bars grow from their base; page content rises in once on navigation. Both skip under reduced motion. */
+@keyframes grow {
+  from { transform: scaleY(0); transform-origin: bottom; }
+  to { transform: scaleY(1); transform-origin: bottom; }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(4px); }
 }

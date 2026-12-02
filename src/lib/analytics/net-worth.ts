@@ -83,9 +83,11 @@ export function daysBetween(a: string, b: string): number {
  * Returns `current` minus the net worth on the last history point at or before `days` days ago, or
  * null when the history does not reach back that far.
  */
-export function changeSince(series: NwPoint[], current: number, today: string, days: number): number | null {
+export function changeSince(
+  series: Array<Pick<NwPoint, "as_of" | "net">>, current: number, today: string, days: number,
+): number | null {
   const cutoff = shiftDays(today, -days);
-  let base: NwPoint | null = null;
+  let base: Pick<NwPoint, "as_of" | "net"> | null = null;
   for (const p of series) if (p.as_of <= cutoff && (!base || p.as_of > base.as_of)) base = p;
   return base ? current - base.net : null;
 }

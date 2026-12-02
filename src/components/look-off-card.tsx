@@ -6,10 +6,13 @@
 import Link from "next/link";
 import type { Finding } from "@/lib/analytics/checks";
 import { money } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
 
-const LABEL: Record<Finding["kind"], string> = {
-  duplicate: "Duplicate", fee: "Fee", price: "Price up", large: "Large", pace: "Pace",
+/** Short label and color per kind; duplicates and fees cost money outright, so they get the warning color. */
+const LABEL: Record<Finding["kind"], [string, string]> = {
+  duplicate: ["Duplicate?", "text-warn"], fee: ["Fee", "text-warn"], price: ["Price up", "text-down"],
+  large: ["Large", "text-muted-foreground"], pace: ["Pace", "text-muted-foreground"],
 };
 
 /**
@@ -41,13 +44,13 @@ export function LookOffCard(
                 className="flex items-center justify-between gap-3 py-2 hover:bg-muted/50 -mx-2 px-2 rounded-md"
               >
                 <div className="min-w-0">
-                  <p className="text-sm truncate">{f.title}</p>
-                  <p className="text-xs text-muted-foreground truncate">{f.detail}</p>
+                  <p className={cn("text-[11px] font-medium uppercase tracking-wide", LABEL[f.kind][1])}>
+                    {LABEL[f.kind][0]}
+                  </p>
+                  <p className="text-sm truncate">{f.subject}</p>
+                  <p className="text-xs text-muted-foreground line-clamp-2">{f.detail}</p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-xs text-muted-foreground">{LABEL[f.kind]}</span>
-                  <span className="text-sm tabular-nums">{money(f.amount)}</span>
-                </div>
+                <span className="shrink-0 text-sm tabular-nums">{money(f.amount)}</span>
               </Link>
             </li>
           ))}
