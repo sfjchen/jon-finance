@@ -52,7 +52,9 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
 
   let q = supabase
     .from("transactions")
-    .select("id, posted_date, amount, raw_description, merchant_raw, merchant_norm, category_id, category_source, category_confidence, needs_review, is_transfer, pending, logo_url, account_id, accounts!inner(name, institution_name, mask, kind)")
+    .select(`id, posted_date, amount, raw_description, merchant_raw, merchant_norm, category_id, category_source,
+      category_confidence, needs_review, is_transfer, pending, logo_url, account_id,
+      accounts!inner(name, institution_name, mask, kind)`)
     .is("superseded_by", null)
     .order("posted_date", { ascending: false })
     .order("created_at", { ascending: false })
@@ -87,7 +89,8 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
     pending: t.pending,
     logo_url: t.logo_url,
     account_id: t.account_id,
-    account_label: `${t.accounts.institution_name} · ${t.accounts.name}${t.accounts.mask ? ` ••${t.accounts.mask}` : ""}`,
+    account_label: `${t.accounts.institution_name} · ${t.accounts.name}` +
+        (t.accounts.mask ? ` ••${t.accounts.mask}` : ""),
   }));
 
   const base = { month, category, merchant, q: initialQ || undefined, review: reviewOnly ? "1" : undefined };
