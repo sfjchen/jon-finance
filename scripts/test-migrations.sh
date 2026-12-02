@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Applies every migration to a throwaway local Postgres and checks the reimbursement views and
-# trigger against fixture rows. Nothing here touches the Supabase project.
+# trigger against fixture rows, and that the browser roles cannot read Plaid tokens. Nothing here touches the Supabase project.
 # Needs a Postgres server binary: brew install postgresql@18 (or set PGBIN to another bin dir).
 # If initdb cannot find postgres.bki, Homebrew skipped linking the keg next to libpq. Link its data dirs:
 #   P=$(brew --prefix postgresql@18); ln -s $P/share/postgresql $(brew --prefix)/share/postgresql@18
@@ -27,6 +27,8 @@ run <<'SQL'
 create role anon; create role authenticated; create role service_role;
 create schema auth;
 create function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
+-- Supabase grants every new public table to these roles; RLS and column grants then narrow it.
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 SQL
 
 for f in "$(dirname "$0")"/../supabase/migrations/*.sql; do run -f "$f" >/dev/null; done
@@ -94,6 +96,14 @@ begin
 
   select count(*) into n from category_rules where pattern = 'ZELLE';
   assert n = 0, 'the blanket ZELLE transfer rule should be gone';
+
+  -- The browser roles can read what the pages show, never the Plaid token or cursor.
+  assert not has_column_privilege('authenticated', 'plaid_items', 'access_token', 'select'), 'token readable';
+  assert not has_column_privilege('authenticated', 'plaid_items', 'transactions_cursor', 'select'), 'cursor readable';
+  assert not has_column_privilege('anon', 'plaid_items', 'access_token', 'select'), 'token readable by anon';
+  assert not has_table_privilege('anon', 'plaid_items', 'select'), 'plaid_items readable by anon';
+  assert has_column_privilege('authenticated', 'plaid_items', 'institution_name', 'select'), 'pages lose a column';
+  assert has_column_privilege('service_role', 'plaid_items', 'access_token', 'select'), 'pipeline loses the token';
 end $$;
 SQL
 echo "migrations apply cleanly and the reimbursement views pass"
