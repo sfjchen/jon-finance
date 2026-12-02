@@ -30,36 +30,6 @@ const SYNC_ON = new Set(["TRANSACTIONS:SYNC_UPDATES_AVAILABLE", "HOLDINGS:DEFAUL
 /** Returns " on <date>" for an ISO time, or "" when Plaid sent none. */
 const on = (t?: string | null) => (t ? ` on ${longDate(t)}` : "");
 
-/** Maps an ITEM webhook to the change it makes on `plaid_items`, or null when it needs none. */
-function itemUpdate(h: Hook): TablesUpdate<"plaid_items"> | null {
-  switch (h.webhook_code) {
-    case "ERROR":
-      return h.error?.error_code === "ITEM_LOGIN_REQUIRED" ?
-        { status: "login_required", error_code: "ITEM_LOGIN_REQUIRED",
-          error_message: "The bank needs you to sign in again. Use Fix." } :
-        { status: "error", error_code: h.error?.error_code ?? "ERROR",
-          error_message: h.error?.display_message ?? h.error?.error_message ?? "The bank reported an error." };
-    case "PENDING_EXPIRATION":
-      return { status: "login_required", error_code: "PENDING_EXPIRATION",
-        error_message: `Bank access expires${on(h.consent_expiration_time)}. Use Fix to renew it.`,
-        ...(h.consent_expiration_time ? { consent_expires_at: h.consent_expiration_time } : {}) };
-    case "PENDING_DISCONNECT":
-      return { status: "login_required", error_code: "PENDING_DISCONNECT",
-        error_message: `The bank will disconnect${on(h.disconnect_time)}. Use Fix to keep it linked.` };
-    case "LOGIN_REPAIRED":
-      return { status: "active", error_code: null, error_message: null };
-    case "USER_PERMISSION_REVOKED":
-    case "USER_ACCOUNT_REVOKED":
-      return { status: "error", error_code: h.webhook_code,
-        error_message: "Access was revoked at the bank. Use Fix to grant it again." };
-    case "NEW_ACCOUNTS_AVAILABLE":
-      return { error_code: "NEW_ACCOUNTS_AVAILABLE",
-        error_message: "The bank has new accounts. Use Fix to add them." };
-    default:
-      return null;
-  }
-}
-
 /** Verifies the webhook, then records an ITEM change or starts a sync after answering. */
 export async function POST(req: Request) {
   const body = Buffer.from(await req.arrayBuffer());
@@ -88,10 +58,43 @@ export async function POST(req: Request) {
   if (!item) return NextResponse.json({ ok: true, ignored: "unknown item" });
 
   if (SYNC_ON.has(kind)) {
-    after(() => syncItem(db, item, "webhook"));
+    const { data: run } = await db.from("sync_runs").insert({ plaid_item_id: item.id, trigger: "webhook" })
+        .select("id").single();
+    after(() => syncItem(db, item, "webhook", run?.id));
     return NextResponse.json({ ok: true, sync: true });
   }
-  const change = hook.webhook_type === "ITEM" ? itemUpdate(hook) : null;
+  // ITEM webhooks become the status and plain message the Accounts page shows.
+  let change: TablesUpdate<"plaid_items"> | null = null;
+  if (hook.webhook_type === "ITEM") switch (hook.webhook_code) {
+    case "ERROR":
+      change = hook.error?.error_code === "ITEM_LOGIN_REQUIRED" ?
+        { status: "login_required", error_code: "ITEM_LOGIN_REQUIRED",
+          error_message: "The bank needs you to sign in again. Use Fix." } :
+        { status: "error", error_code: hook.error?.error_code ?? "ERROR",
+          error_message: hook.error?.display_message ?? hook.error?.error_message ?? "The bank reported an error." };
+      break;
+    case "PENDING_EXPIRATION":
+      change = { status: "login_required", error_code: "PENDING_EXPIRATION",
+        error_message: `Bank access expires${on(hook.consent_expiration_time)}. Use Fix to renew it.`,
+        ...(hook.consent_expiration_time ? { consent_expires_at: hook.consent_expiration_time } : {}) };
+      break;
+    case "PENDING_DISCONNECT":
+      change = { status: "login_required", error_code: "PENDING_DISCONNECT",
+        error_message: `The bank will disconnect${on(hook.disconnect_time)}. Use Fix to keep it linked.` };
+      break;
+    case "LOGIN_REPAIRED":
+      change = { status: "active", error_code: null, error_message: null };
+      break;
+    case "USER_PERMISSION_REVOKED":
+    case "USER_ACCOUNT_REVOKED":
+      change = { status: "error", error_code: hook.webhook_code,
+        error_message: "Access was revoked at the bank. Use Fix to grant it again." };
+      break;
+    case "NEW_ACCOUNTS_AVAILABLE":
+      change = { error_code: "NEW_ACCOUNTS_AVAILABLE",
+        error_message: "The bank has new accounts. Use Fix to add them." };
+      break;
+  }
   if (change) {
     const { error: e } = await db.from("plaid_items").update(change).eq("id", item.id);
     if (e) {

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthorizedRequest } from "@/lib/auth";
 import { plaidClient, PLAID_PRODUCTS, PLAID_OPTIONAL_PRODUCTS, PLAID_COUNTRY_CODES, plaidEnv } from "@/lib/plaid";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { openToken } from "@/lib/crypto";
+import { assertTokenKey, openToken } from "@/lib/crypto";
 
 export const runtime = "nodejs";
 
@@ -25,6 +25,8 @@ export async function POST(req: Request) {
   };
 
   try {
+    // Link never opens when the token it leads to could not be sealed.
+    assertTokenKey();
     if (body.item_id) {
       const db = createAdminClient();
       const { data: item } = await db.from("plaid_items").select("access_token, error_code")

@@ -12,14 +12,18 @@ import { reconcileOverlap } from "@/lib/importers/run";
 import { guessCardId } from "@/lib/analytics/rewards";
 import { isoDate } from "@/lib/format";
 import { openToken } from "@/lib/crypto";
+import { randomUUID } from "node:crypto";
 import type { Tables, TablesInsert, Enums, Json } from "@/types/database";
 
 type Item = Tables<"plaid_items">;
 
-/** Cache row that marks the shared stages (transfers, categories, reimbursements) as taken by 1 sync. */
+/** Cache row that marks the shared stages (transfers, categories, reimbursements) as taken by 1 run. */
 const LOCK_KEY = "pipeline_lock";
+/** Older than the 300-second function limit, so only a lock left by a killed run is ever this old. */
 const LOCK_STALE_MS = 6 * 60_000;
-const LOCK_WAIT_MS = 150_000;
+/** Waits for the shared stages and for the Item's transactions stage; together they leave time to work in 300 s. */
+const LOCK_WAIT_MS = 120_000;
+const ITEM_WAIT_MS = 60_000;
 
 export interface SyncResult {
   item_id: string;
@@ -48,10 +52,17 @@ function accountKind(type: AccountBase["type"]): Enums<"account_kind"> {
 export async function upsertAccounts(db: AdminClient, item: Item, accounts: AccountBase[]): Promise<Map<string, string>> {
   const today = isoDate();
   // Some banks (Chase) name every card "CREDIT CARD"; the reward card's name, else the official name, says which.
-  const { data: cards } = await db.from("cards").select("id, name");
+  // A card the owner set on the account wins over the guess.
+  const [{ data: cards }, { data: set }] = await Promise.all([
+    db.from("cards").select("id, name"),
+    db.from("accounts").select("plaid_account_id, card_id").in("plaid_account_id", accounts.map((a) => a.account_id))
+        .not("card_id", "is", null),
+  ]);
+  const setCard = new Map((set ?? []).map((r) => [r.plaid_account_id, r.card_id]));
   const naming = (a: AccountBase) => {
     if (!/^(credit card|checking|savings)$/i.test(a.name.trim())) return a.name;
-    const cardId = a.type === "credit" ? guessCardId(item.institution_name ?? "", a.name, a.official_name ?? null) : null;
+    const cardId = setCard.get(a.account_id) ??
+        (a.type === "credit" ? guessCardId(item.institution_name ?? "", a.name, a.official_name ?? null) : null);
     return cards?.find((c) => c.id === cardId)?.name ?? a.official_name ?? a.name;
   };
   const rows: TablesInsert<"accounts">[] = accounts.map((a) => ({
@@ -133,31 +144,24 @@ function toTxnRow(t: PlaidTransaction, accountId: string, wallet: boolean): Tabl
   };
 }
 
-/** Plaid error code of a failed call, or null for other failures. */
-function plaidCode(e: unknown): string | null {
-  return (e as { response?: { data?: { error_code?: string } } }).response?.data?.error_code ?? null;
-}
-
 /**
- * Pulls every change since the stored cursor and applies it page by page. Following Plaid's rule, the loop keeps
- * the cursor it started from: when Plaid reports TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION, the whole loop
- * restarts from that cursor (at most 3 times), and the new cursor is saved only once `has_more` is false.
- * Pages are written as they arrive. Every write is idempotent (upserts on `(account_id, source_id)`, deletes by
- * id), so replaying pages after a restart ends in the same rows. Saving no cursor per page means a run cut off by
- * the 300-second limit redoes its pages next time instead of resuming midway; at 500 rows a page even 2 years of
- * history is a handful of pages, so the replay is cheap, and a mid-loop cursor that Plaid may later reject is
- * never stored.
+ * Pulls every change since the stored cursor and applies it once the update is complete. Following Plaid's rule,
+ * the loop keeps the cursor it started from: when Plaid reports TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION, the
+ * whole loop restarts from that cursor (at most 3 times). Pages are only collected in memory while paging, since a
+ * row written from an abandoned pass (a pending charge that posts meanwhile) may never be named as removed by the
+ * restarted pass. When `has_more` is false the rows are upserted on `(account_id, source_id)`, the removals deleted
+ * and only then the cursor saved. A run cut off by the 300-second limit before that saves nothing and the next run
+ * pulls the same changes again; 2 years of history is a few thousand rows, small enough to hold.
  */
 async function syncTransactions(db: AdminClient, item: Item, accountMap: Map<string, string>) {
   const plaid = plaidClient();
   const wallet = /venmo|paypal|cash ?app/i.test(item.institution_name ?? "");
   const startCursor = item.transactions_cursor ?? undefined;
-  let earliest: string | null = null;
 
   for (let attempt = 1; ; attempt++) {
     let cursor = startCursor;
-    let added = 0, modified = 0, removed = 0;
-    let hasMore = true;
+    const changed = new Map<string, PlaidTransaction>(), gone = new Set<string>();
+    let added = 0, modified = 0, hasMore = true;
     try {
       while (hasMore) {
         const { data } = await plaid.transactionsSync({
@@ -172,36 +176,43 @@ async function syncTransactions(db: AdminClient, item: Item, accountMap: Map<str
           const m = await upsertAccounts(db, item, [a as unknown as AccountBase]);
           for (const [k, v] of m) accountMap.set(k, v);
         }
-
-        const upserts = [...data.added, ...data.modified]
-          .filter((t) => accountMap.has(t.account_id))
-          .map((t) => toTxnRow(t, accountMap.get(t.account_id)!, wallet));
-        for (let i = 0; i < upserts.length; i += 200) {
-          const chunk = upserts.slice(i, i + 200);
-          const { error } = await db.from("transactions").upsert(chunk, { onConflict: "account_id,source_id" });
-          if (error) throw error;
+        for (const t of [...data.added, ...data.modified]) {
+          changed.set(t.transaction_id, t);
+          gone.delete(t.transaction_id);
         }
-        for (const t of data.added) if (!earliest || t.date < earliest) earliest = t.date;
+        for (const r of data.removed) {
+          changed.delete(r.transaction_id);
+          gone.add(r.transaction_id);
+        }
         added += data.added.length;
         modified += data.modified.length;
-
-        if (data.removed.length) {
-          const ids = data.removed.map((r) => r.transaction_id);
-          const { error } = await db.from("transactions").delete().in("source_id", ids).eq("source", "plaid");
-          if (error) throw error;
-          removed += data.removed.length;
-        }
-
         cursor = data.next_cursor;
         hasMore = data.has_more;
       }
     } catch (e: unknown) {
-      if (plaidCode(e) !== "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" || attempt >= 3) throw e;
+      const code = (e as { response?: { data?: { error_code?: string } } }).response?.data?.error_code;
+      if (code !== "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" || attempt >= 3) throw e;
       continue;
+    }
+
+    const rows = [...changed.values()].filter((t) => accountMap.has(t.account_id));
+    const upserts = rows.map((t) => toTxnRow(t, accountMap.get(t.account_id)!, wallet));
+    for (let i = 0; i < upserts.length; i += 200) {
+      const { error } = await db.from("transactions").upsert(upserts.slice(i, i + 200),
+        { onConflict: "account_id,source_id" });
+      if (error) throw error;
+    }
+    // Chunks of 100 ids keep the delete's URL short.
+    const ids = [...gone];
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await db.from("transactions").delete().in("source_id", ids.slice(i, i + 100))
+          .eq("source", "plaid");
+      if (error) throw error;
     }
     const { error } = await db.from("plaid_items").update({ transactions_cursor: cursor ?? null }).eq("id", item.id);
     if (error) throw error;
-    return { added, modified, removed, earliest };
+    const earliest = rows.reduce<string | null>((m, t) => (!m || t.date < m ? t.date : m), null);
+    return { added, modified, removed: ids.length, earliest };
   }
 }
 
@@ -334,19 +345,32 @@ async function syncLiabilities(db: AdminClient, item: Item, accountMap: Map<stri
 }
 
 /**
- * Takes a lock that is a cache row whose primary key lets only 1 insert win, waiting up to LOCK_WAIT_MS. A lock
- * left by a killed run is dropped once stale, and a caller that waited the whole window goes ahead anyway (false),
- * since every stage is idempotent. Returns whether this caller holds the lock and must delete the row after.
+ * Runs `fn` while holding a lock: a cache row whose primary key lets only 1 insert win, tagged with a token for
+ * this run so that only this run deletes it. A lock left by a killed run is dropped once stale. Returns null
+ * without running `fn` when the lock stayed taken for `waitMs`, so 2 runs never work under 1 lock at once.
  */
-async function takeLock(db: AdminClient, key: string, owner: string): Promise<boolean> {
-  const until = Date.now() + LOCK_WAIT_MS;
-  while (Date.now() < until) {
+async function withLock<T>(db: AdminClient, key: string, waitMs: number, fn: () => Promise<T>): Promise<T | null> {
+  const run = randomUUID(), until = Date.now() + waitMs;
+  for (;;) {
     await db.from("analytics_cache").delete().eq("key", key)
         .lt("computed_at", new Date(Date.now() - LOCK_STALE_MS).toISOString());
-    if (!(await db.from("analytics_cache").insert({ key, payload: { item: owner } })).error) return true;
+    if (!(await db.from("analytics_cache").insert({ key, payload: { run } })).error) break;
+    if (Date.now() >= until) return null;
     await new Promise((r) => setTimeout(r, 3000));
   }
-  return false;
+  try {
+    return await fn();
+  } finally {
+    await db.from("analytics_cache").delete().eq("key", key).eq("payload->>run", run);
+  }
+}
+
+/**
+ * Runs `fn` under the lock of the shared stages (transfers, categories, reimbursements), which read every
+ * account. Syncs, `?recategorize=1` and the Reimbursements "Scan" button take turns. Returns null when busy.
+ */
+export function withPipelineLock<T>(db: AdminClient, fn: () => Promise<T>): Promise<T | null> {
+  return withLock(db, LOCK_KEY, LOCK_WAIT_MS, fn);
 }
 
 /**
@@ -355,12 +379,24 @@ async function takeLock(db: AdminClient, key: string, owner: string): Promise<bo
  */
 const STICKY_CODES = ["PENDING_EXPIRATION", "PENDING_DISCONNECT", "NEW_ACCOUNTS_AVAILABLE"];
 
-/** Sync one Item end to end: accounts, transactions, investments, liabilities, transfers, categorization. */
+/** Marks runs still "running" after the stale window as timed out: the function limit killed them. */
+export async function closeStaleRuns(db: AdminClient): Promise<void> {
+  await db.from("sync_runs").update({ status: "error", error: "timed out", finished_at: new Date().toISOString() })
+      .eq("status", "running").lt("started_at", new Date(Date.now() - LOCK_STALE_MS).toISOString());
+}
+
+/**
+ * Syncs 1 Item end to end: accounts, transactions, investments, liabilities, transfers, categorization. A caller
+ * that answers before the sync (link, webhook) passes the `sync_runs` id it already inserted as `runId`, so the
+ * Accounts page shows the run as soon as it reloads.
+ */
 export async function syncItem(
-  db: AdminClient, stored: Item, trigger: "manual" | "cron" | "link" | "webhook" = "manual",
+  db: AdminClient, stored: Item, trigger: "manual" | "cron" | "link" | "webhook" = "manual", runId?: string,
 ): Promise<SyncResult> {
   const item = { ...stored };
-  const { data: run } = await db.from("sync_runs").insert({ plaid_item_id: item.id, trigger }).select("id").single();
+  await closeStaleRuns(db);
+  const run = runId ? { id: runId } :
+    (await db.from("sync_runs").insert({ plaid_item_id: item.id, trigger }).select("id").single()).data;
   const result: SyncResult = { item_id: item.item_id, institution: item.institution_name, added: 0, modified: 0, removed: 0, holdings: 0, categorized: 0, transfers: 0, reimbursements: 0 };
   try {
     // The stored token is sealed; it is opened here, inside the try, so a key problem is recorded on the run.
@@ -373,16 +409,16 @@ export async function syncItem(
 
     // 2 syncs of 1 Item (cron and a webhook) must not interleave pages, or the slower one could write back a row
     // the faster one removed and then store a cursor past that removal. They take turns, and the second one
-    // starts from the cursor the first one saved.
-    const itemLock = `sync_lock:${item.id}`;
-    const ownsItem = await takeLock(db, itemLock, item.item_id);
-    let tx: Awaited<ReturnType<typeof syncTransactions>>;
-    try {
+    // starts from the cursor the first one saved; one still busy after the wait already covers these changes.
+    const notes: string[] = [];
+    let tx = await withLock(db, `sync_lock:${item.id}`, ITEM_WAIT_MS, async () => {
       const { data: fresh } = await db.from("plaid_items").select("transactions_cursor").eq("id", item.id).single();
       if (fresh) item.transactions_cursor = fresh.transactions_cursor;
-      tx = await syncTransactions(db, item, accountMap);
-    } finally {
-      if (ownsItem) await db.from("analytics_cache").delete().eq("key", itemLock);
+      return syncTransactions(db, item, accountMap);
+    });
+    if (!tx) {
+      notes.push("transactions skipped: another sync of this bank was running");
+      tx = { added: 0, modified: 0, removed: 0, earliest: null };
     }
     result.added = tx.added; result.modified = tx.modified; result.removed = tx.removed;
 
@@ -394,42 +430,51 @@ export async function syncItem(
     for (const accountId of accountMap.values()) await reconcileOverlap(db, accountId, warnings);
     if (warnings.length) console.error("[sync] overlap reconciliation", warnings.join("; "));
 
-    // The shared stages read every account, so banks linked back to back take turns here.
-    const locked = await takeLock(db, LOCK_KEY, item.item_id);
-    let cat: Awaited<ReturnType<typeof categorizePending>>;
-    try {
+    // Banks linked back to back take turns here. A run that waited the whole window skips these stages; the
+    // next sync catches up, since categorization takes every uncategorized row.
+    const shared = await withPipelineLock(db, async () => {
       const since = tx.earliest ?? daysAgo(45);
       const tr = await detectTransfers(db, since);
       result.transfers = tr.paired;
-
-      cat = await categorizePending(db);
+      const cat = await categorizePending(db);
       result.categorized = cat.categorized;
-
       const rb = await detectReimbursements(db, since);
       result.reimbursements = rb.suggested + rb.confirmed;
-    } finally {
-      if (locked) await db.from("analytics_cache").delete().eq("key", LOCK_KEY);
-    }
+      return true;
+    });
+    if (!shared) notes.push("transfers, categories and reimbursements skipped: another sync held the lock");
 
-    // The row is read again by the filter, so a warning a webhook stored during this sync is kept too.
+    // The error is cleared only while the row still holds the code this sync started with, so an error or warning
+    // a webhook stored meanwhile stays; a sticky warning is never cleared here.
     await db.from("plaid_items").update({ last_synced_at: new Date().toISOString() }).eq("id", item.id);
-    await db.from("plaid_items").update({ status: "active", error_code: null, error_message: null }).eq("id", item.id)
-        .or(`error_code.is.null,error_code.not.in.(${STICKY_CODES.join(",")})`);
-    if (run) await db.from("sync_runs").update({ finished_at: new Date().toISOString(), status: "ok", added: tx.added, modified: tx.modified, removed: tx.removed, categorized: cat.categorized }).eq("id", run.id);
+    if (!STICKY_CODES.includes(stored.error_code ?? "")) {
+      const clear = db.from("plaid_items").update({ status: "active", error_code: null, error_message: null })
+          .eq("id", item.id);
+      await (stored.error_code ? clear.eq("error_code", stored.error_code) : clear.is("error_code", null));
+    }
+    if (run) {
+      await db.from("sync_runs").update({ finished_at: new Date().toISOString(), status: "ok", added: tx.added,
+        modified: tx.modified, removed: tx.removed, categorized: result.categorized, error: notes.join("; ") || null })
+          .eq("id", run.id);
+    }
   } catch (e: unknown) {
     const err = e as { response?: { data?: { error_code?: string; error_message?: string } }; message?: string };
     const code = err.response?.data?.error_code ?? null;
     const msg = err.response?.data?.error_message ?? err.message ?? "Unknown error";
     result.error = code ? `${code}: ${msg}` : msg;
-    await db.from("plaid_items").update({
+    // A sign-in error always shows; any other failure leaves a sticky warning in place (the run keeps the error).
+    const mark = db.from("plaid_items").update({
       status: code === "ITEM_LOGIN_REQUIRED" ? "login_required" : "error",
       error_code: code, error_message: msg,
     }).eq("id", item.id);
+    await (code === "ITEM_LOGIN_REQUIRED" ? mark :
+      mark.or(`error_code.is.null,error_code.not.in.(${STICKY_CODES.join(",")})`));
     if (run) await db.from("sync_runs").update({ finished_at: new Date().toISOString(), status: "error", error: result.error }).eq("id", run.id);
   }
   return result;
 }
 
+/** Syncs every Item that is not removed, 1 after another. */
 export async function syncAllItems(db: AdminClient, trigger: "manual" | "cron" = "manual"): Promise<SyncResult[]> {
   const { data: items, error } = await db.from("plaid_items").select("*").neq("status", "removed");
   if (error) throw error;

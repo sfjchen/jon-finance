@@ -24,8 +24,10 @@ function thirtyDaysAgoIso(): string {
 export default async function HomePage() {
   const { supabase } = await requireOwner();
 
-  const [{ data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }, { count: txnCount }, { data: items }] =
-      await Promise.all([
+  const [
+    { data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }, { count: txnCount },
+    { data: items },
+  ] = await Promise.all([
     supabase.from("accounts").select("id, kind, current_balance, include_in_net_worth, is_active"),
     supabase.from("v_net_worth_daily").select("as_of, net_worth, cash, invested, liabilities").order("as_of", { ascending: true }).limit(400),
     supabase.from("v_monthly_cash_flow").select("month, income, spending, needs, wants").order("month", { ascending: false }).limit(7),

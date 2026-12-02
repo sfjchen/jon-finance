@@ -24,7 +24,9 @@ async function main() {
     { auth: { persistSession: false } });
   const plaid = new PlaidApi(new Configuration({
     basePath: PlaidEnvironments[env],
-    baseOptions: { headers: { "PLAID-CLIENT-ID": process.env.PLAID_CLIENT_ID!, "PLAID-SECRET": process.env.PLAID_SECRET! } },
+    baseOptions: {
+      headers: { "PLAID-CLIENT-ID": process.env.PLAID_CLIENT_ID!, "PLAID-SECRET": process.env.PLAID_SECRET! },
+    },
   }));
 
   const { data: items, error } = await db.from("plaid_items").select("institution_name, access_token, status")
