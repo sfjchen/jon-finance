@@ -29,7 +29,7 @@ const KIND_LABELS = {
 export default async function NetWorthPage() {
   const { supabase } = await requireOwner();
   const today = isoDate();
-  const [accounts, hist, snaps, flows] = await Promise.all([
+  const [accounts, hist, snaps, flows, ledger] = await Promise.all([
     supabase.from("accounts")
       .select("id, name, institution_name, kind, current_balance")
       .eq("is_active", true).eq("include_in_net_worth", true),
@@ -41,6 +41,7 @@ export default async function NetWorthPage() {
       .select("account_id, posted_date, amount")
       .eq("pending", false).is("superseded_by", null)
       .order("posted_date", { ascending: true }).order("id").range(from, to)),
+    loadLedger(supabase, shiftDays(today, -125)),
   ]);
   const accts = accounts.data ?? [];
   if (accts.length === 0) {
@@ -80,7 +81,6 @@ export default async function NetWorthPage() {
   const d30 = changeSince(series, b.net, today, 30);
   const d365 = changeSince(series, b.net, today, 365);
   const base365 = d365 === null ? null : b.net - d365;
-  const ledger = await loadLedger(supabase, shiftDays(today, -125));
   const ess = essentialMonthly(ledger, today);
   const months = emergencyMonths(b.cash, ess.avg);
 
