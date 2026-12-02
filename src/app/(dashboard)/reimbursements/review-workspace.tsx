@@ -141,9 +141,9 @@ function GroupHead({ g, open, onToggle, note, children }: {
 }) {
   return (
     <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-card px-2 py-1.5">
-      <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+      <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left">
         {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-        <span className="max-w-[12rem] truncate lg:shrink-0 text-[13px] font-medium">{g.title}</span>
+        <span className="max-w-[12rem] min-w-[3rem] truncate text-[13px] font-medium">{g.title}</span>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           {g.items.length} · <Amount value={g.total} />
         </span>
