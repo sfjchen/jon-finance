@@ -32,8 +32,9 @@ export async function proxy(request: NextRequest) {
   const isPublic = PUBLIC_PATHS.some((p) => path.startsWith(p));
   const isApi = path.startsWith("/api/");
 
-  const allowed = (process.env.ALLOWED_EMAIL ?? "").trim().toLowerCase();
-  const isOwner = !!user?.email && user.email.toLowerCase() === allowed;
+  // Same rule as allowedEmails() in lib/auth, which is server-only and cannot load here.
+  const allowed = (process.env.ALLOWED_EMAIL ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const isOwner = !!user?.email && allowed.includes(user.email.toLowerCase());
 
   if (!isPublic && !isApi && !isOwner) {
     const url = request.nextUrl.clone();

@@ -4,13 +4,17 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 
-export function allowedEmail(): string {
-  return (process.env.ALLOWED_EMAIL ?? "").trim().toLowerCase();
+/**
+ * Lists the owner's sign-in emails from ALLOWED_EMAIL (comma-separated, lowercased). The first one is the
+ * primary: the dev sign-in and the scripts use it. Each one also needs a row in `allowed_users` for RLS.
+ */
+export function allowedEmails(): string[] {
+  return (process.env.ALLOWED_EMAIL ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
 }
 
+/** Returns true when `email` is one of the owner's sign-in emails. */
 export function isAllowedEmail(email: string | null | undefined): boolean {
-  const allowed = allowedEmail();
-  return !!email && !!allowed && email.trim().toLowerCase() === allowed;
+  return !!email && allowedEmails().includes(email.trim().toLowerCase());
 }
 
 /**

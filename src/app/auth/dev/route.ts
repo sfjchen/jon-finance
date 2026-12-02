@@ -7,7 +7,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { allowedEmail, isDevLocal } from "@/lib/auth";
+import { allowedEmails, isDevLocal } from "@/lib/auth";
 
 /** Signs the owner in and redirects to `next`, or to the sign-in form with an error when the token fails. */
 export async function GET(request: Request) {
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   const nextParam = url.searchParams.get("next") ?? "/";
   const next = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/";
   const { data, error } = await createAdminClient().auth.admin
-      .generateLink({ type: "magiclink", email: allowedEmail() });
+      .generateLink({ type: "magiclink", email: allowedEmails()[0] });
   const hash = data?.properties?.hashed_token;
   if (error || !hash) return NextResponse.redirect(`${url.origin}/login?error=auth`);
   const supabase = await createClient();

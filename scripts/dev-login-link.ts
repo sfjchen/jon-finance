@@ -12,7 +12,7 @@ async function main() {
   const base = process.argv[2] ?? process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const email = process.env.ALLOWED_EMAIL;
+  const email = process.env.ALLOWED_EMAIL?.split(",")[0]?.trim();
   if (!url || !key || !email) throw new Error("Missing env");
   const db = createClient(url, key, { auth: { persistSession: false } });
   const { data, error } = await db.auth.admin.generateLink({ type: "magiclink", email });
