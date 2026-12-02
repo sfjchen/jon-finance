@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Check, ChevronsUpDown, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { Amount } from "@/components/amount";
@@ -15,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { longDate } from "@/lib/format";
+import { longDate, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { restorePayments, saveShared, sortPayments } from "../reimbursements/actions";
 import { setTransactionCategory, toggleTransfer } from "./actions";
@@ -42,8 +43,11 @@ interface Category { id: string; parent_id: string | null; name: string; color: 
 interface Account { id: string; name: string; institution_name: string; mask: string | null }
 
 const PAGE = 100;
+/** Dates in the current year drop the year, older ones keep it. */
+const THIS_YEAR = String(new Date().getFullYear());
 
 export function TransactionsTable({ rows, categories, accounts, reviewOnly, initialQ = "" }: { rows: TxnRow[]; categories: Category[]; accounts: Account[]; reviewOnly: boolean; initialQ?: string }) {
+  const router = useRouter();
   const [search, setSearch] = useState(initialQ);
   const [accountId, setAccountId] = useState<string>("all");
   const [primary, setPrimary] = useState<string>("all");
@@ -112,7 +116,21 @@ export function TransactionsTable({ rows, categories, accounts, reviewOnly, init
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Input placeholder="Search merchant, description, account" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} className="h-8 w-64 text-sm" />
+        <form
+          onSubmit={(e) => {
+            // Enter searches every row on the server; typing filters the rows already loaded.
+            e.preventDefault();
+            const p = new URLSearchParams(window.location.search);
+            if (search.trim()) p.set("q", search.trim());
+            else p.delete("q");
+            router.push(`/transactions${p.size ? `?${p}` : ""}`);
+          }}
+        >
+          <Input
+            placeholder="Search, Enter for all history" value={search} className="h-8 w-64 text-sm"
+            onChange={(e) => { setSearch(e.target.value); setPage(0); }}
+          />
+        </form>
         <Select value={accountId} onValueChange={(v) => { setAccountId(v); setPage(0); }}>
           <SelectTrigger className="h-8 w-56 text-sm"><SelectValue placeholder="Account" /></SelectTrigger>
           <SelectContent>
@@ -154,10 +172,10 @@ export function TransactionsTable({ rows, categories, accounts, reviewOnly, init
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-28 text-xs">Date</TableHead>
+              <TableHead className="w-24 text-xs">Date</TableHead>
               <TableHead className="text-xs">Merchant</TableHead>
               <TableHead className="hidden lg:table-cell text-xs">Account</TableHead>
-              <TableHead className="w-64 text-xs">Category</TableHead>
+              <TableHead className="w-48 text-xs">Category</TableHead>
               <TableHead className="w-28 text-right text-xs">Amount</TableHead>
             </TableRow>
           </TableHeader>
@@ -166,7 +184,7 @@ export function TransactionsTable({ rows, categories, accounts, reviewOnly, init
               const c = r.category_id ? catById.get(r.category_id) : undefined;
               return (
                 <TableRow key={r.id} className={cn("text-[13.5px]", r.pending && "opacity-60", r.is_transfer && "text-muted-foreground")}>
-                  <TableCell className="tabular-nums text-muted-foreground whitespace-nowrap">{longDate(r.posted_date)}</TableCell>
+                  <TableCell className="tabular-nums text-muted-foreground whitespace-nowrap">{r.posted_date.slice(0, 4) === THIS_YEAR ? shortDate(r.posted_date) : longDate(r.posted_date)}</TableCell>
                   <TableCell className="max-w-[320px]">
                     <div className="flex items-center gap-2 min-w-0">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
