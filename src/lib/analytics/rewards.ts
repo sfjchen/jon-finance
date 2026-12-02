@@ -338,6 +338,7 @@ export function guessCardId(institution: string, name: string, official: string 
   if (/discover/.test(text)) return "discover-student";
   if (/u\.?s\.? ?bank/.test(text)) return "usbank-smartly";
   if (/chase/.test(text) && /prime|amazon/.test(text)) return "chase-prime";
-  if (/chase/.test(text) && /freedom/.test(text)) return "chase-cfu";
+  // Chase's feed names the Freedom cards after their points program, "Ultimate Rewards".
+  if (/chase/.test(text) && /freedom|ultimate rewards/.test(text)) return "chase-cfu";
   return null;
 }

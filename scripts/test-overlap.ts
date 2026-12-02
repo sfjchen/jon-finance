@@ -34,6 +34,7 @@ assert.deepEqual(second, [], "CSV-only fares near the start of Plaid history sta
 assert.equal(guessCardId("Venmo - Personal", "Venmo Credit Card", null), "venmo-cc");
 assert.equal(guessCardId("Chase", "Prime Visa", "Amazon Prime Rewards Visa Signature"), "chase-prime");
 assert.equal(guessCardId("Chase", "Freedom Unlimited", null), "chase-cfu");
+assert.equal(guessCardId("Chase", "CREDIT CARD", "Ultimate Rewards®"), "chase-cfu");
 assert.equal(guessCardId("U.S. Bank", "Smartly Visa", null), "usbank-smartly");
 assert.equal(guessCardId("Discover", "Discover it Student", null), "discover-student");
 assert.equal(guessCardId("Wells Fargo", "Active Cash", null), null);
