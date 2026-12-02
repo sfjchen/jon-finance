@@ -165,9 +165,8 @@ const plaidRow = (desc: string, pfc: string, raw: object) => p2pOf({
   institution: "Venmo - Personal", account_kind: "depository", raw_description: desc, merchant_raw: null,
   plaid_pfc_primary: pfc, is_transfer: false, raw: { note: null, type: null, ...raw },
 });
-assert.equal(plaidRow("Jane Doe", "FOOD_AND_DRINK", { counterparties: [] })?.person, null,
-  "an unproven row counts as a person (it never reaches the LLM), even with no name to show");
-assert.ok(plaidRow("Jane Doe", "FOOD_AND_DRINK", { counterparties: [] }), "an unproven row is a payment");
+assert.equal(plaidRow("Venmo Cash Back", "INCOME", { counterparties: [] }), null,
+  "an unquoted row with no name is no payment (the categorizer holds it for review, away from the LLM)");
 const old = plaidRow("Jane Doe", "FOOD_AND_DRINK", { original_description: 'Jane Doe "tacos"', counterparties: [] });
 assert.deepEqual([old?.person, old?.memo], ["Jane Doe", "tacos"], "the quoted line is read from the original too");
 assert.equal(plaidRow("Standard Transfer", "TRANSFER_OUT", { counterparties: [{ type: "payment_app" }] }), null,
@@ -203,6 +202,11 @@ assert.ok(!far.find((l) => l.repayment_id === al.id)?.reasons.includes("same sha
 const dinTo = venmo("Xi Yu", "dinner", -60, "2026-11-10"), dinFrom = venmo("Za Ab", "dinner", 30, "2026-11-12");
 assert.ok(!matchReimbursements([dinTo, dinFrom], []).length, "a shared meal word does not tie 2 people");
 
+const peerYes = Array.from({ length: 10 }, (_, i) => ({ ...share(i, "confirmed"),
+  reasons: ["clean 1/3 share", "same share from others", "2d after"] }));
+assert.ok(matchReimbursements(quietPeers, peerYes, undefined, "", buildContext(quietPeers))
+  .every((l) => l.status === "suggested"), "a track record never confirms a link with no evidence of its own");
+
 // ---- Bulk accepts count once ------------------------------------------------------------------------------
 const bulkRows = Array.from({ length: 3 }, (_, i) => venmo("Bu Lk", "sushi", -10, `2026-11-2${i}`,
   { category_id: "FOOD_AND_DRINK", category_source: "user", category_confidence: BULK_CONFIDENCE }));
@@ -215,6 +219,19 @@ assert.equal(fileGuess({ category: "FOOD_AND_DRINK", confidence: 0.5, kind: "per
 const mixedLearn = learnP2P([sorted("stola", "2026-04-01"),
   venmo("Eve Ng", "stola", -12, "2026-04-03", { category_id: "FOOD_AND_DRINK", category_source: "llm" })]);
 assert.equal(guessP2P(p2pOf(next)!, mixedLearn)?.confidence, 0.55);
+const llmOnly = learnP2P([1, 2, 3, 4].map((i) => venmo("Eve Ng", "stola", -12, `2026-04-0${i}`,
+  { category_id: "FOOD_AND_DRINK", category_source: "llm" })));
+assert.equal(guessP2P(p2pOf(next)!, llmOnly)?.confidence, 0.55, "model passes alone never file");
+const bulkLearn = learnP2P([1, 2].map((i) => sorted("stola", `2026-04-0${i}`)).map((t) => ({
+  ...t, category_confidence: BULK_CONFIDENCE })));
+assert.equal(guessP2P(p2pOf(next)!, bulkLearn)?.confidence, 0.55, "1 bulk click is not 2 decisions");
+// A wash reads a sent payment's memo, not its unreviewed category guess.
+const sentQuiet = venmo("Sa Mi", "", -40, "2026-12-01", { category_id: "FOOD_AND_DRINK" });
+const backUber = venmo("Sa Mi", "uber", 40, "2026-12-02");
+assert.ok(matchReimbursements([sentQuiet, backUber], []).some((l) => l.expense_id === sentQuiet.id),
+  "money back with a memo still washes a payment that had none");
+const pizzaTo = venmo("Xi Yu", "pizza night", -60, "2026-11-10"), pizzaFrom = venmo("Za Ab", "pizza", 30, "2026-11-12");
+assert.ok(!matchReimbursements([pizzaTo, pizzaFrom], []).length, "a shared food word does not tie 2 people");
 
 // ---- People and the review model ----------------------------------------------------------------------
 const stats = personStats([venmo("Lu Ma", "", 10, "2026-09-01"), venmo("Lu Ma", "", 10, "2026-09-02"),

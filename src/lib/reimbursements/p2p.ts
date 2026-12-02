@@ -178,7 +178,9 @@ const CASH_MOVE = new RegExp("^(?:(?:transfer|withdrawal|deposit|bank|instant|st
  * names a merchant, marketplace or bank as the counterparty, it is a cash move to or from the wallet (a transfer
  * category with the wallet as counterparty and only cash words), or it is a crypto trade (an amount of coins).
  */
-function notPerson(t: P2PFields, cps: Array<{ name?: string; type?: string }>): boolean {
+export function notPerson(
+  t: Pick<P2PFields, "raw_description" | "plaid_pfc_primary">, cps: Array<{ name?: string; type?: string }>,
+): boolean {
   if (cps.some((c) => /^(merchant|marketplace|financial_institution)$/.test(c.type ?? ""))) return true;
   const words = t.raw_description.replace(/[^A-Za-z ]/g, " ").trim();
   if (/^TRANSFER_(IN|OUT)$/.test(t.plaid_pfc_primary ?? "") && CASH_MOVE.test(words)) return true;
@@ -189,8 +191,9 @@ function notPerson(t: P2PFields, cps: Array<{ name?: string; type?: string }>): 
  * Classifies a row as a person-to-person payment and extracts the counterparty and memo.
  * Wallet rows (Venmo, PayPal, Cash App balance accounts) count unless they are proven purchases, cash moves
  * or crypto trades; bank rows count only when they are Zelle lines. Bank-side VENMO lines are funding or
- * cash-out legs of the wallet, not payments from a person, so they return null. A Plaid wallet row that is
- * neither proven nor quoted counts as a person, so a friend's name never reaches the merchant cache or the LLM.
+ * cash-out legs of the wallet, not payments from a person, so they return null. A Plaid wallet row with a
+ * category but no quoted line is no payment between people either; `notPerson` tells the categorizer whether
+ * it is a proven purchase or cash move, or an unknown row to hold for review away from the LLM.
  */
 export function p2pOf(t: P2PFields): P2P | null {
   if (t.is_transfer) return null;
@@ -206,8 +209,10 @@ export function p2pOf(t: P2PFields): P2P | null {
   const plaid = !zelle && typeof raw.type !== "string";
   const od = typeof raw.original_description === "string" ? raw.original_description : "";
   const line = plaid ? walletLine(t.raw_description) ?? (od ? walletLine(od) : null) : null;
-  if (plaid && !line && t.plaid_pfc_primary && notPerson(t, raw.counterparties ?? [])) return null;
-  if (!zelle && !line && !(plaid && t.plaid_pfc_primary)) {
+  // Proven not a person: no payment. Unproven and unquoted (no name, no memo): no payment either; the
+  // categorizer holds such wallet rows for review and never sends them to the LLM.
+  if (plaid && !line && t.plaid_pfc_primary) return null;
+  if (!zelle && !line) {
     const type = typeof raw.type === "string" ? raw.type.trim() : "";
     const p2pType = wallet === "venmo" ? /^(payment|charge)$/i : /general payment|mobile payment|friends|received/i;
     if (type && !p2pType.test(type)) return null;

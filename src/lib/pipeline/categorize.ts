@@ -4,6 +4,7 @@ import type { AdminClient } from "@/lib/supabase/admin";
 import { resolvePlaidCategory } from "@/lib/categories";
 import { displayNameFromNorm } from "@/lib/pipeline/normalize";
 import { classifyMerchants, type MerchantToClassify } from "@/lib/llm/gemini";
+import { notPerson } from "@/lib/reimbursements/p2p";
 import {
   calibrateCategories, fileGuess, guessP2P, learnP2P, p2pOf, type Learned, type MatchTxn,
 } from "@/lib/reimbursements/match";
@@ -55,6 +56,8 @@ export async function loadLearning(db: AdminClient): Promise<Learning> {
 
 /** A wallet (Venmo, PayPal, Cash App) row that Plaid does not tie to a merchant may name a person. */
 const WALLET = /venmo|paypal|cash ?app/i;
+/** A bank line for a payment app sending to or from someone ("APPLE CASH SENT TO JANE DOE"), never for the LLM. */
+const PERSON_LINE = /\b(apple cash|cash ?app|square cash|venmo|paypal|zelle)\b.*\b(to|from|sent|received)\b/i;
 
 /**
  * Categorize every transaction whose category_source is 'none' (or all when `force`).
@@ -160,9 +163,9 @@ export async function categorizePending(
       continue;
     }
     // 6. collect for LLM, except a wallet row Plaid does not tie to a merchant, which may carry a person's name
-    const acct = accountById.get(t.account_id);
-    const cps = (t.raw as { counterparties?: Array<{ type?: string }> } | null)?.counterparties ?? [];
-    if (WALLET.test(acct?.institution_name ?? "") && !cps.some((c) => /^(merchant|marketplace)$/.test(c.type ?? ""))) {
+    const raw = (t.raw ?? {}) as { type?: unknown; counterparties?: Array<{ name?: string; type?: string }> | null };
+    const plaidWallet = WALLET.test(accountById.get(t.account_id)?.institution_name ?? "") && typeof raw.type !== "string";
+    if ((plaidWallet && !notPerson(t, raw.counterparties ?? [])) || PERSON_LINE.test(t.raw_description)) {
       updates.push({ id: t.id, category_id: null, category_source: "none", category_confidence: null, merchant_id: m?.id ?? null, needs_review: true });
       continue;
     }
@@ -181,7 +184,10 @@ export async function categorizePending(
       const median = ts.map((x) => Number(x.amount)).sort((a, b) => a - b)[Math.floor(ts.length / 2)] ?? Number(t0.amount);
       return {
         merchant_norm: norm,
-        sample_description: t0.merchant_raw || t0.raw_description,
+        // A wallet row's own line can carry a person and a memo next to the merchant, so it sends Plaid's merchant.
+        sample_description: (WALLET.test(accountById.get(t0.account_id)?.institution_name ?? "") ?
+          (t0.raw as { counterparties?: Array<{ name?: string; type?: string }> } | null)?.counterparties
+            ?.find((c) => /^(merchant|marketplace)$/.test(c.type ?? ""))?.name : null) ?? t0.merchant_raw ?? t0.raw_description,
         typical_amount: median,
         account_kind: accountById.get(t0.account_id)?.kind ?? "unknown",
         plaid_hint: t0.plaid_pfc_detailed ?? t0.plaid_pfc_primary ?? null,

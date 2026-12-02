@@ -61,17 +61,21 @@ export interface Learned {
   person: Map<string, Map<string, number>>;
   token: Map<string, Map<string, number>>;
   examples: Map<string, string[]>;
+  /** `t:word|category` keys the owner chose one row at a time, which a memo word needs before it files. */
+  direct: Set<string>;
 }
 
 /**
- * Tallies decided payments to people (category set by the owner, weight 2, or by a reviewed model pass,
- * weight 1) by payee and by memo word. Lexicon output is left out, so the lexicon never confirms itself.
+ * Tallies decided payments to people (category set by the owner, weight 2, or by a reviewed model pass or an
+ * owner's bulk accept, weight 1) by payee and by memo word. Lexicon output is left out, so the lexicon never
+ * confirms itself.
  * `skip` leaves one row out, which is how calibration asks what the engine would have guessed without it.
  */
 export function learnP2P(txns: MatchTxn[], skip?: string): Learned {
-  const out: Learned = { person: new Map(), token: new Map(), examples: new Map() };
+  const out: Learned = { person: new Map(), token: new Map(), examples: new Map(), direct: new Set() };
   for (const t of txns) {
-    const w = t.category_source === "user" ? 2 : t.category_source === "llm" ? 1 : 0;
+    const bulk = t.category_confidence === BULK_CONFIDENCE;
+    const w = t.category_source === "user" ? (bulk ? 1 : 2) : t.category_source === "llm" ? 1 : 0;
     const cat = primaryOf(t.category_id);
     if (!w || t.id === skip || t.amount >= 0 || !cat || cat.kind !== "expense") continue;
     const p = p2pOf(t);
@@ -83,6 +87,7 @@ export function learnP2P(txns: MatchTxn[], skip?: string): Learned {
       const c = m.get(k) ?? new Map<string, number>();
       m.set(k, c.set(cat.id, (c.get(cat.id) ?? 0) + w));
       out.examples.set(`${tag}:${k}`, [t.id, ...(out.examples.get(`${tag}:${k}`) ?? [])].slice(0, 3));
+      if (w === 2) out.direct.add(`${tag}:${k}|${cat.id}`);
     }
   }
   return out;
@@ -122,9 +127,11 @@ export function guessP2P(p: P2P, l: Learned, t?: MatchTxn, ctx?: Context): Guess
   for (const w of tokens(p.memo)) {
     const top = best(l.token.get(w), 2);
     if (top) {
-      // One decision suggests; 2 (weight 4) file, so a single choice never files other payments on its own.
+      // One decision suggests; weight 4 with 1+ one-at-a-time owner choice files, so a single choice, a bulk
+      // click or model passes alone never file other payments.
+      const files = top[1] >= 4 && l.direct.has(`t:${w}|${top[0]}`);
       return {
-        category: top[0], confidence: top[1] >= 4 ? 0.65 : 0.55, kind: "memo word",
+        category: top[0], confidence: files ? 0.65 : 0.55, kind: "memo word",
         reason: `you sorted "${w}" this way before`,
         evidence: l.examples.get(`t:${w}`) ?? [],
       };
@@ -182,8 +189,6 @@ export function calibrateCategories(txns: MatchTxn[], ctx: Context = buildContex
 const BACK = "same person sent the same amount back", PEERS = "same share from others";
 const GROUP = "several people paid right after", NAMES = "memo names merchant", LIKE = "memo resembles merchant";
 const THEIRS = "payment you sent to someone", FITS = "memo fits category", ELSEWHERE = "memo points elsewhere";
-/** Meal words too common to tie a payment sent to one person to money back from another. */
-const MEALS = /^(dinners?|lunch|brunch|breakfast|food|drinks|coffee|groceries|snacks)$/;
 /** Added to a link's reasons when the owner confirmed it with others in 1 click; calibration leaves it out. */
 export const BULK = "bulk accept";
 /** A payment sent to someone counts as the owner's own purchase only from this size (rent sent to a landlord). */
@@ -217,17 +222,18 @@ export function rankExpenses(
     if (!/^(depository|credit)$/.test(e.account_kind)) continue;
     if (!ep && !isPurchase(e, o.minExpense)) continue;
     const gap = Date.parse(r.posted_date) / 86_400_000 - dayOf(e);
-    // The category the purchase is for: a payment's own memo, else the row's category.
-    const eCat = (ep && memoHit(ep.memo)?.category) || primaryOf(e.category_id)?.id;
+    // The category the purchase is for: a payment's own memo (its category may be an unreviewed guess), else
+    // the row's category.
+    const eCat = ep ? memoHit(ep.memo)?.category : primaryOf(e.category_id)?.id;
     const clash = !!memoCat && !!eCat && memoCat !== eCat;
     // A wash needs memos that agree: $20 "tix" back is not the return of a $20 "pizza" payment.
     const back = !!who && ep?.personKey === who && Math.abs(total - r.amount) < 0.01 &&
       Math.abs(gap) <= WASH_DAYS && !clash;
     if (!back && (gap < -o.beforeDays || gap > o.afterDays)) continue;
     // A payment sent to someone else counts as the owner's purchase when it shares a specific memo word (5+
-    // letters, not a meal like "dinner" that recurs every week) with the repayment.
+    // letters, not a food word like "dinner" that recurs every week) with the repayment.
     const theirs = !!ep && !back &&
-      ![...tokens(ep.memo)].some((w) => memoTok.has(w) && w.length >= 5 && !MEALS.test(w));
+      ![...tokens(ep.memo)].some((w) => memoTok.has(w) && w.length >= 5 && memoHit(w)?.category !== "FOOD_AND_DRINK");
 
     const reasons: string[] = [];
     const split = r.amount > total + 0.01 ? null : splitOf(total, r.amount);
@@ -407,7 +413,9 @@ export function matchReimbursements(
       (has(NAMES) || has(LIKE) || has(FITS));
     const fixed = (has(NAMES) || has(BACK) || peerProof) && s.score >= o.autoConfirm;
     const learned = (tally?.yes ?? 0) + (tally?.no ?? 0) >= CALIBRATE_MIN;
-    const proof = !has(ELSEWHERE) && trusted(tally, fixed) && (!learned || s.score >= o.suggest + 0.15);
+    // A track record only counts for a link with evidence of its own: a memo tie or a wash.
+    const own = has(NAMES) || has(LIKE) || has(FITS) || has(BACK);
+    const proof = !has(ELSEWHERE) && trusted(tally, fixed) && (!learned || (own && s.score >= o.suggest + 0.15));
     const sure = proof && s.score - next >= o.margin && amount === full;
     linked.add(rid);
     left.set(s.expense_id, room - amount);
