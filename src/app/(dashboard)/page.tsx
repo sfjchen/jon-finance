@@ -3,6 +3,7 @@ import { requireOwner } from "@/lib/auth";
 import { addDays } from "@/lib/analytics/recurring";
 import { findLookOffs } from "@/lib/analytics/checks";
 import { loadLedger } from "@/lib/analytics/ledger";
+import { itemHealth } from "@/lib/item-health";
 import { isoDate, money, moneyCompact, monthLabel, shortDate } from "@/lib/format";
 import { Amount, Delta } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
@@ -23,13 +24,16 @@ function thirtyDaysAgoIso(): string {
 export default async function HomePage() {
   const { supabase } = await requireOwner();
 
-  const [{ data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }, { count: txnCount }] = await Promise.all([
+  const [{ data: accounts }, { data: nw }, { data: months }, { count: reviewCount }, { data: recent }, { count: txnCount }, { data: items }] =
+      await Promise.all([
     supabase.from("accounts").select("id, kind, current_balance, include_in_net_worth, is_active"),
     supabase.from("v_net_worth_daily").select("as_of, net_worth, cash, invested, liabilities").order("as_of", { ascending: true }).limit(400),
     supabase.from("v_monthly_cash_flow").select("month, income, spending, needs, wants").order("month", { ascending: false }).limit(7),
     supabase.from("transactions").select("id", { count: "exact", head: true }).eq("needs_review", true),
     supabase.from("v_ledger").select("id, posted_date, merchant_norm, raw_description, amount, category_name, category_color, account_name, logo_url").order("posted_date", { ascending: false }).limit(8),
     supabase.from("transactions").select("id", { count: "exact", head: true }),
+    supabase.from("plaid_items")
+        .select("institution_name, status, error_code, error_message, consent_expires_at, last_synced_at"),
   ]);
 
   const active = (accounts ?? []).filter((a) => a.is_active && a.include_in_net_worth);
@@ -53,6 +57,7 @@ export default async function HomePage() {
   const empty = (txnCount ?? 0) === 0;
   const today = isoDate();
   const findings = findLookOffs(await loadLedger(supabase, addDays(today, -400)), today);
+  const unhealthy = (items ?? []).filter((i) => itemHealth(i)).map((i) => i.institution_name ?? "A bank");
 
   return (
     <div className="space-y-4">
@@ -115,7 +120,7 @@ export default async function HomePage() {
           </div>
         </Card>
 
-        <LookOffCard findings={findings} max={4} />
+        <LookOffCard findings={findings} max={4} unhealthy={unhealthy} />
 
         <Card className="p-4 shadow-none">
           <div className="flex items-baseline justify-between">

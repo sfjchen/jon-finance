@@ -16,7 +16,8 @@ const OAUTH_KEY = "plaid-oauth";
  * `?oauth_state_id=`; Link then has to reopen with the same token, so the token is kept in
  * sessionStorage for that round trip and cleared when Link finishes or exits.
  * Plaid's bank list cannot be filtered, so picking a bank whose id is in `linked` closes Link before
- * its sign-in. A new bank's first sync runs on the server after the exchange, leaving the button free.
+ * its sign-in. A new bank's first sync runs on the server after the exchange, leaving the button free. After an
+ * update-mode session, `/api/plaid/repair` sets the Item back to active and syncs it.
  */
 export function PlaidLinkButton(
   { itemId, label = "Link account", linked = [] }: { itemId?: string; label?: string; linked?: string[] },
@@ -42,9 +43,14 @@ export function PlaidLinkButton(
       if (returnUri) window.history.replaceState(null, "", "/accounts");
       setReturnUri(undefined);
       if (itemId) {
-        toast.success("Connection updated");
         setBusy(true);
-        await fetch("/api/sync", { method: "POST" });
+        const t = toast.loading("Connection updated. Syncing…");
+        const res = await fetch("/api/plaid/repair", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ item_id: itemId }),
+        }).catch(() => null);
+        const json = ((await res?.json().catch(() => null)) ?? {}) as { ok?: boolean; error?: string };
+        if (json.ok) toast.success("Connection fixed and synced", { id: t });
+        else toast.error(json.error ?? "The sync after the fix failed", { id: t });
         setBusy(false);
         router.refresh();
         return;

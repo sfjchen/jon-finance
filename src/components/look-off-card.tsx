@@ -1,6 +1,7 @@
 /**
  * "Anything look off?" card: the top findings from the last 45 days, each a link to the transactions
- * behind it, with a calm empty state when nothing stands out.
+ * behind it, with a calm empty state when nothing stands out. A "Sync health" line on top links to /accounts
+ * when a bank connection needs attention, since stale data would hide what looks off.
  */
 import Link from "next/link";
 import type { Finding } from "@/lib/analytics/checks";
@@ -11,14 +12,24 @@ const LABEL: Record<Finding["kind"], string> = {
   duplicate: "Duplicate", fee: "Fee", price: "Price up", large: "Large", pace: "Pace",
 };
 
-/** Renders up to `max` findings as a linked list, or the empty state when there are none. */
-export function LookOffCard({ findings, max = 5 }: { findings: Finding[]; max?: number }) {
+/**
+ * Renders up to `max` findings as a linked list, or the empty state when there are none, under a sync health line
+ * naming the connections in `unhealthy`.
+ */
+export function LookOffCard(
+  { findings, max = 5, unhealthy = [] }: { findings: Finding[]; max?: number; unhealthy?: string[] },
+) {
   return (
     <Card className="p-4 shadow-none">
       <div className="flex items-baseline justify-between">
         <h2 className="text-sm font-medium">Anything look off?</h2>
         <span className="text-xs text-muted-foreground">last 45 days</span>
       </div>
+      {unhealthy.length ? (
+        <Link href="/accounts" className="mt-2 block text-xs text-destructive underline underline-offset-2">
+          Sync health: {unhealthy.join(", ")} {unhealthy.length === 1 ? "needs" : "need"} attention
+        </Link>
+      ) : null}
       {findings.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">Nothing unusual in the last 45 days.</p>
       ) : (
