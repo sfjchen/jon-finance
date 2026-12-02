@@ -14,6 +14,14 @@ export function isAllowedEmail(email: string | null | undefined): boolean {
 }
 
 /**
+ * Returns true only on the local dev server (`npm run dev` reached at localhost), where /auth/dev may sign the
+ * owner in without the emailed link. NODE_ENV is the real gate: every deployed build runs as production.
+ */
+export function isDevLocal(host: string): boolean {
+  return process.env.NODE_ENV === "development" && ["localhost", "127.0.0.1", "[::1]"].includes(host);
+}
+
+/**
  * For Server Components: redirects to /login unless the signed-in user is the owner. Cached per request, so the
  * layout and the page share 1 auth round trip and 1 client.
  */
