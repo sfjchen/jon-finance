@@ -1,9 +1,9 @@
 /**
- * Accounts page: every linked account on 1 screen. The totals share the title's line, each bank
- * connection is a chip with its sync state, and the accounts sit in 3 side-by-side groups (cash,
- * cards, investments) of compact rows, so nothing needs scrolling at a normal desktop height. A connection that
- * needs the owner (broken sign-in, a webhook warning, consent ending within 30 days) gets a Fix button on its chip
- * and 1 line of plain text under the chips.
+ * Accounts page: every linked account on 1 screen, for syncing and fixing connections (totals live on Net worth,
+ * which counts only accounts included in it). Each bank connection is a chip with its sync state, and the
+ * accounts sit in 3 side-by-side groups (cash, cards, investments) of compact rows, so nothing needs scrolling at
+ * a normal desktop height. A connection that needs the owner (broken sign-in, a webhook warning, consent ending
+ * within 30 days) gets a Fix button on its chip and 1 line of plain text under the chips.
  */
 import { requireOwner } from "@/lib/auth";
 import { money, moneyCompact, shortDate } from "@/lib/format";
@@ -61,10 +61,6 @@ export default async function AccountsPage() {
   const cardName = new Map((cards ?? []).map((c) => [c.id, c.name]));
   const health = new Map((items ?? []).map((i) => [i.id, itemHealth(i)]));
   const all = accounts ?? [];
-  const sum = (kinds: readonly string[]) =>
-    all.filter((a) => kinds.includes(a.kind)).reduce((s, a) => s + Number(a.current_balance ?? 0), 0);
-  const cash = sum(["depository"]), owed = sum(["credit", "loan"]), invested = sum(["investment", "other"]);
-  const totals = [["Net", cash + invested - owed], ["Cash", cash], ["Invested", invested], ["Owed", owed]] as const;
   const groups = GROUPS
       .map((g) => ({ ...g, rows: all.filter((a) => (g.kinds as readonly string[]).includes(a.kind)) }))
       .filter((g) => g.rows.length);
@@ -80,14 +76,6 @@ export default async function AccountsPage() {
             {env === "sandbox" ? " · Plaid sandbox" : ""}
           </p>
         </div>
-        <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1 tabular-nums">
-          {totals.map(([label, v]) => (
-            <div key={label} className="flex items-baseline gap-1.5">
-              <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className={cn("font-semibold", label === "Net" ? "text-xl" : "text-base")}>{moneyCompact(v)}</dd>
-            </div>
-          ))}
-        </dl>
         <div className="flex items-center gap-2">
           <ImportCsvDialog accounts={all.map(({ id, name, institution_name, mask, kind, source }) => (
             { id, name, institution_name, mask, kind, source }
@@ -157,7 +145,9 @@ export default async function AccountsPage() {
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 items-start">
         {groups.map((g) => (
-          <Section key={g.title} title={g.title} hint={money(sum(g.kinds))}>
+          <Section
+            key={g.title} title={g.title} hint={money(g.rows.reduce((t, a) => t + Number(a.current_balance ?? 0), 0))}
+          >
             <ul className="divide-y divide-border">
               {g.rows.map((a) => {
                 const item = a.plaid_item_id ? itemById.get(a.plaid_item_id) : undefined;
