@@ -45,10 +45,11 @@ npm run backup              # gzip JSON of every table to ~/dev/backups/personal
 - Pipeline code is idempotent: upserts on `(account_id, source_id)`; cursors persisted per page.
 
 ## Environment
-`.env.local` (local) and Vercel project env (prod): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`, `ALLOWED_EMAIL` (comma-separated, each also a row in `allowed_users`), `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (sandbox|production), `GEMINI_API_KEY`, `GEMINI_MODEL` (optional), `CRON_SECRET`, `TOKEN_ENC_KEY` (seals Plaid tokens, `src/lib/crypto.ts`; never rotate without re-sealing with `npm run seal:tokens`).
+macOS Keychain via `kc` (local, project `personal-finance`: `kc set NAME`, `kc ls`; scripts and the MCP server read it through `src/lib/load-env.ts`, `npm run dev` wraps `kc run`, other commands run as `kc run -- <cmd>`; a `.env.local` still wins if present) and Vercel project env (prod): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SITE_URL`, `ALLOWED_EMAIL` (comma-separated, each also a row in `allowed_users`), `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (sandbox|production), `GEMINI_API_KEY`, `GEMINI_MODEL` (optional), `CRON_SECRET`, `TOKEN_ENC_KEY` (seals Plaid tokens, `src/lib/crypto.ts`; never rotate without re-sealing with `npm run seal:tokens`).
 
 ## Infra
 - Supabase project `personal-finance` ref `wnwwqpfooftxzxmsjkhn` (us-west-1). Linked via CLI.
 - Vercel project `personal-finance` → finance.sfjc.dev. Cron: `GET /api/sync` daily 12:00 UTC.
 - GitHub `sfjchen/personal-finance` (public, no data or secrets in it), deploys from `main`.
 - Local checkout lives at `~/Desktop/personal-finance` (its own repo, Supabase project, and Vercel project). `next.config.ts` pins `turbopack.root` so Next never adopts a parent lockfile.
+

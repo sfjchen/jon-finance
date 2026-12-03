@@ -7,6 +7,8 @@ const root = dirname(fileURLToPath(import.meta.url));
 
 const nextConfig: NextConfig = {
   turbopack: { root },
+  // keeps `next dev` from appending its own agent notes to CLAUDE.md
+  agentRules: false,
 };
 
 export default nextConfig;

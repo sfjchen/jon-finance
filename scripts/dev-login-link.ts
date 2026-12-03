@@ -3,10 +3,10 @@
  * Usage: npx tsx scripts/dev-login-link.ts [base_url]
  * Uses the service role; never run against a URL you don't control.
  */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 
-config({ path: ".env.local" });
+loadEnv();
 
 async function main() {
   const base = process.argv[2] ?? process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";

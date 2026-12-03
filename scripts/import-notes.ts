@@ -2,14 +2,14 @@
  * Imports stock notes (theses, pitches, portfolio context distilled from past Claude chats and pitch files) from a
  * local JSON file into `stock_notes`, upserting on (ticker, title) so a rerun updates in place. The file lives in
  * the gitignored `data/` folder, so the notes never reach git.
- * Usage: npm run import:notes -- [data/stock-notes.json]   (reads .env.local; --dry-run prints counts only)
+ * Usage: npm run import:notes -- [data/stock-notes.json]   (reads keys from Keychain or .env.local; --dry-run prints counts only)
  */
 import { readFileSync } from "node:fs";
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-config({ path: ".env.local" });
+loadEnv();
 
 const Row = z.object({
   ticker: z.string().regex(/^[A-Z][A-Z0-9.-]{0,9}$/).nullable(),

@@ -6,12 +6,12 @@
  * next sync files it with the current rules. Dry run by default.
  * Usage: npx tsx scripts/renormalize.ts [KEY ...] [--like PREFIX] [--yes]
  */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 import { normalizeMerchant } from "../src/lib/pipeline/normalize";
 import type { Database } from "../src/types/database";
 
-config({ path: ".env.local" });
+loadEnv();
 const db = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!,
   { auth: { persistSession: false } });
 

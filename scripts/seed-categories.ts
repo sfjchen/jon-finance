@@ -1,12 +1,12 @@
 /**
  * Upsert the category taxonomy into Postgres.
- * Usage: npm run seed:categories   (reads .env.local)
+ * Usage: npm run seed:categories   (reads keys from Keychain or .env.local)
  */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 import { flattenCategories } from "../src/lib/categories";
 
-config({ path: ".env.local" });
+loadEnv();
 
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;

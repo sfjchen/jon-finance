@@ -3,7 +3,7 @@
 `mcp/server.ts` is a local stdio MCP (Model Context Protocol) server. Claude Code and kandev start it as a child process, so every model call runs on my Claude subscription, never on an API key.
 
 ## Why local and stdio
-- The server reads `SUPABASE_SERVICE_ROLE_KEY` from `.env.local` (this checkout's, else the main checkout's through git) and talks to Supabase directly.
+- The server reads `SUPABASE_SERVICE_ROLE_KEY` from Keychain through `src/lib/load-env.ts` (a checkout's own `.env.local` wins if present) and talks to Supabase directly.
 - It opens no port and adds no deployed endpoint, so the key never leaves this Mac and there is no public attack surface.
 - stdout carries only protocol messages; errors go to stderr.
 
@@ -57,7 +57,7 @@ Add it once as a Workspace MCP definition: **Settings > Workspaces > _workspace_
 | Transport | stdio |
 | Command | `/Users/jchen04mac/.nvm/versions/node/v22.18.0/bin/node` |
 | Arguments (1 per row) | `/Users/jchen04mac/Desktop/personal-finance/node_modules/tsx/dist/cli.mjs`, `--tsconfig`, `/Users/jchen04mac/Desktop/personal-finance/tsconfig.json`, `/Users/jchen04mac/Desktop/personal-finance/mcp/server.ts` |
-| Secret bindings | none (the server reads `.env.local` itself) |
+| Secret bindings | none (the server reads Keychain itself) |
 
 Absolute paths, because kandev runs agents in their own worktrees, without `node_modules`, and the launchd service has no nvm `PATH`. Then **Use in** a repository or agent profile and **Save changes**. If node is upgraded, update the Command path (`which node`).
 

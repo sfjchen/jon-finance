@@ -1,7 +1,7 @@
 /** Print row counts and samples for a quick health check. Usage: npm run db:stats */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
-config({ path: ".env.local" });
+loadEnv();
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
 async function main() {
   type CountQuery = ReturnType<ReturnType<typeof db.from>["select"]>;

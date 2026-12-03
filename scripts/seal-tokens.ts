@@ -4,11 +4,11 @@
  * written, so a wrong key can never replace a working token. Prints counts only.
  * Usage: npm run seal:tokens
  */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 import { openToken, sealToken } from "../src/lib/crypto";
 
-config({ path: ".env.local" });
+loadEnv();
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
 /** Seals the plain tokens one by one and reports how many were sealed and how many already were. */

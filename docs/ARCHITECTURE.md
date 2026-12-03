@@ -74,7 +74,7 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 - Pipeline routes (`/api/sync`, `/api/import/*`, `/api/plaid/*`) run server-side with the service role and require either an owner session or the `CRON_SECRET` bearer header.
 - `POST /api/plaid/webhook` is the one public route: it verifies the `Plaid-Verification` JWT (ES256 only, key by `kid` from `/webhook_verification_key/get` cached in memory, `iat` at most 5 minutes old, constant-time compare of the body SHA-256) in `src/lib/plaid-webhook.ts` and answers 401 without touching data otherwise.
 - Plaid access tokens never leave the server. Products requested: `transactions`, `investments`, `liabilities` only (no `auth`, no `transfer`, no `payment_initiation`).
-- No financial data in git: `.gitignore` blocks `data/`, `*.csv`, `*.ofx`, `*.qfx`, `*.pdf`, `*.db`. Secrets live in `.env.local` and Vercel env.
+- No financial data in git: `.gitignore` blocks `data/`, `*.csv`, `*.ofx`, `*.qfx`, `*.pdf`, `*.db`. Secrets live in macOS Keychain (`kc`, read by `src/lib/load-env.ts`) and Vercel env, never in a plaintext file.
 - LLM calls receive `merchant_norm`, amount bucket, account kind, and the category list. Never account numbers, names, or notes.
 
 ## 4. Pages (route group `(dashboard)`)

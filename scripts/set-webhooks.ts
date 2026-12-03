@@ -6,12 +6,12 @@
  *        npm run plaid:webhooks -- --yes        (updates them; Plaid answers with a WEBHOOK_UPDATE_ACKNOWLEDGED)
  *        npm run plaid:webhooks -- --url=https://…/api/plaid/webhook
  */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 import { Configuration, PlaidApi, PlaidEnvironments } from "plaid";
 import { openToken } from "../src/lib/crypto";
 
-config({ path: ".env.local", quiet: true });
+loadEnv();
 
 const DEFAULT_URL = "https://finance.sfjc.dev/api/plaid/webhook";
 

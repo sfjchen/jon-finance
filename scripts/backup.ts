@@ -10,14 +10,14 @@
  * Usage: npm run backup                (writes today's file)
  *        npm run backup -- --verify    (reopens the newest file and compares its row counts with the live tables)
  */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 
-config({ path: ".env.local", quiet: true });
+loadEnv();
 
 const DIR = join(homedir(), "dev", "backups", "personal-finance");
 const KEEP = 30;

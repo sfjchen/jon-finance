@@ -9,7 +9,7 @@ Private, read-only personal finance insights. Plaid and CSV in, Supabase in the 
 
 ```bash
 npm install
-cp .env.example .env.local   # fill in values
+cp .env.example .env.local   # fill in values (on the owner's Mac: kc import .env.local && rm .env.local)
 npm run db:push               # requires `supabase link` once
 npm run seed:categories
 npm run dev

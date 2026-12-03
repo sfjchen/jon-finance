@@ -6,11 +6,11 @@
  * Usage: npm run purge:sandbox            (shows what would go)
  *        npm run purge:sandbox -- --yes   (deletes; cannot be undone)
  */
-import { config } from "dotenv";
+import { loadEnv } from "../src/lib/load-env";
 import { createClient } from "@supabase/supabase-js";
 import { openToken } from "../src/lib/crypto";
 
-config({ path: ".env.local", quiet: true });
+loadEnv();
 
 /** Counts, then with --yes deletes, the sandbox Items and their accounts. */
 async function main() {
