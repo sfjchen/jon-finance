@@ -152,6 +152,7 @@ export default async function TransactionsPage({ searchParams }: PageProps<"/tra
       <TransactionsTable
         key={initialQ} rows={rows} categories={cats} accounts={accounts ?? []} reviewOnly={reviewOnly}
         initialQ={initialQ}
+        init={{ account: one("account"), cat: one("cat"), transfers: one("transfers") === "1", sort: one("sort") }}
       />
     </div>
   );

@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { done } from "@/lib/undo";
 import { Check, ChevronDown, ChevronRight, Pencil, X } from "lucide-react";
 import { Amount } from "@/components/amount";
 import { CategoryBadge } from "@/components/category-badge";
@@ -200,17 +201,11 @@ export function ReviewWorkspace({ review, family, always }: {
         toast.error(res.error);
         return;
       }
-      toast.success(res.note ? `${label} · ${res.note}` : label, {
-        duration: 8000,
-        action: {
-          label: "Undo",
-          onClick: () => start(async () => {
-            const u = await undo();
-            if (!u.ok) toast.error(u.error);
-            else unhide();
-          }),
-        },
-      });
+      done(res.note ? `${label} · ${res.note}` : label, () => start(async () => {
+        const u = await undo();
+        if (!u.ok) toast.error(u.error);
+        else unhide();
+      }));
     });
   };
 
@@ -284,9 +279,7 @@ export function ReviewWorkspace({ review, family, always }: {
     const res = await setFamily({ personKey, on });
     if (!res.ok) toast.error(res.error);
     else {
-      toast.success(res.note ?? "Saved", {
-        duration: 8000, action: { label: "Undo", onClick: () => toggleFamily(personKey, !on) },
-      });
+      done(res.note ?? "Saved", () => toggleFamily(personKey, !on));
     }
   });
 

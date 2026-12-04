@@ -31,6 +31,9 @@ function cancelDate(s: Series): string {
   return s.cancelApprox ? longMonth(s.cancelledOn!) : shortDate(s.cancelledOn!);
 }
 
+/** The series' stored cancel for the cancel editor, or undefined when it was never cancelled. */
+const cancelOf = (s: Series) => (s.cancelledOn ? { on: s.cancelledOn, approx: s.cancelApprox } : undefined);
+
 /** Links a merchant name to the transactions behind it. */
 function Merchant({ s }: { s: Series }) {
   return <Link href={merchantHref(s.merchant)} className="hover:underline underline-offset-2">{s.merchant}</Link>;
@@ -167,7 +170,7 @@ export default async function RecurringPage() {
                   <TableCell className="text-right"><Amount value={-s.monthly} /></TableCell>
                   <TableCell className="hidden md:table-cell text-right"><Amount value={-s.monthly * 12} /></TableCell>
                   <TableCell className="hidden md:table-cell"><Paid s={s} /></TableCell>
-                  <TableCell><CancelButton merchant={s.merchant} undo={s.chargedAfterCancel} /></TableCell>
+                  <TableCell><CancelButton merchant={s.merchant} cancelled={cancelOf(s)} /></TableCell>
                 </TableRow>
               );
             })}
@@ -201,7 +204,7 @@ export default async function RecurringPage() {
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{s.cancelledOn ? money(s.monthly * 12) : "—"}</TableCell>
                 <TableCell className="hidden md:table-cell"><Paid s={s} /></TableCell>
-                <TableCell>{s.cancelledOn ? <CancelButton merchant={s.merchant} undo /> : null}</TableCell>
+                <TableCell>{s.cancelledOn ? <CancelButton merchant={s.merchant} cancelled={cancelOf(s)} /> : null}</TableCell>
               </TableRow>
             ))}
           </TableBody>

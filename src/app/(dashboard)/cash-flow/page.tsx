@@ -109,7 +109,10 @@ export default async function CashFlowPage({ searchParams }: PageProps<"/cash-fl
 
   return (
     <div className="space-y-6">
-      <MonthKeys prev={`/cash-flow?month=${prevMonth}`} next={next > now ? null : `/cash-flow?month=${next}`} />
+      <MonthKeys
+        prev={`/cash-flow?month=${prevMonth}`} next={next > now ? null : `/cash-flow?month=${next}`}
+        today={month === now ? null : `/cash-flow?month=${now}`}
+      />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Cash flow</h1>
@@ -118,6 +121,14 @@ export default async function CashFlowPage({ searchParams }: PageProps<"/cash-fl
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {month === now ? null : (
+            <Link
+              href={`/cash-flow?month=${now}`} className="text-xs text-muted-foreground hover:text-foreground"
+              title="This month (t)"
+            >
+              This month
+            </Link>
+          )}
           <Link
             href={`/cash-flow?month=${prevMonth}`} className={NAV}
             aria-label="Previous month" title="Previous month ([)"
