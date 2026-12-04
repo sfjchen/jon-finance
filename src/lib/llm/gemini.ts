@@ -35,6 +35,34 @@ async function hashInput(s: string): Promise<string> {
 }
 
 /**
+ * POSTs a body to Gemini with a 30 s timeout per attempt, retrying 429/5xx and network errors
+ * at most twice (about 1 s then 3 s plus jitter). Returns the parsed response or throws on error.
+ */
+async function geminiPost(apiKey: string, body: unknown): Promise<GeminiResponse> {
+  const delays = [1000, 3000];
+  for (let i = 0; ; i++) {
+    let err: Error;
+    try {
+      const res = await fetch(`${ENDPOINT}?key=${apiKey}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30000),
+      });
+      const json = (await res.json()) as GeminiResponse;
+      if (res.ok) return json;
+      err = new Error(`Gemini ${res.status}: ${json.error?.message ?? "unknown error"}`);
+      if (res.status !== 429 && res.status < 500) throw err;
+    } catch (e) {
+      err = e as Error;
+      if (err.message.startsWith("Gemini ") && !/^Gemini (429|5\d\d):/.test(err.message)) throw err;
+    }
+    if (i >= delays.length) throw err;
+    await new Promise((r) => setTimeout(r, delays[i] + Math.random() * 500));
+  }
+}
+
+/**
  * Classify a batch of unresolved merchants. Results are cached in llm_cache by input hash,
  * and the caller writes them into `merchants`, so each merchant is classified once.
  * Only merchant_norm, a sample description, a rounded amount, account kind and Plaid's hint are sent.
@@ -92,13 +120,7 @@ export async function classifyMerchants(db: AdminClient, items: MerchantToClassi
     },
   };
 
-  const res = await fetch(`${ENDPOINT}?key=${apiKey}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const json = (await res.json()) as GeminiResponse;
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${json.error?.message ?? "unknown error"}`);
+  const json = await geminiPost(apiKey, body);
 
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "[]";
   let parsed: MerchantClassification[] = [];
@@ -129,12 +151,9 @@ export async function classifyMerchants(db: AdminClient, items: MerchantToClassi
 export async function generateText(prompt: string): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY missing");
-  const res = await fetch(`${ENDPOINT}?key=${apiKey}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4 } }),
+  const json = await geminiPost(apiKey, {
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0.4 },
   });
-  const json = (await res.json()) as GeminiResponse;
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${json.error?.message ?? "unknown error"}`);
   return json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
 }

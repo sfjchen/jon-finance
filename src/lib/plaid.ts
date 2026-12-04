@@ -18,6 +18,7 @@ export function plaidClient(): PlaidApi {
   const config = new Configuration({
     basePath: PlaidEnvironments[plaidEnv()],
     baseOptions: {
+      timeout: 30000,
       headers: {
         "PLAID-CLIENT-ID": clientId,
         "PLAID-SECRET": secret,
