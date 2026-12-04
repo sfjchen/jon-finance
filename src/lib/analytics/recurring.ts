@@ -52,10 +52,11 @@ const VARIABLE = ["FOOD_AND_DRINK", "TRANSPORTATION_GAS", "TRANSPORTATION_TAXIS_
 
 /**
  * Bills and subscriptions, where a plan among other charges may show only twice (a semiannual premium, a
- * plan after a trial). Elsewhere 2 equal charges a year apart (2 movie tickets) are chance: a plan needs 3.
+ * plan after a trial, a car-share membership among trips). Elsewhere 2 equal charges a year apart (2 movie
+ * tickets) are chance: a plan needs 3.
  */
 const PLANS = ["GENERAL_SERVICES", "RENT_AND_UTILITIES", "LOAN_PAYMENTS", "ENTERTAINMENT_TV_AND_MOVIES",
-  "ENTERTAINMENT_MUSIC_AND_AUDIO"];
+  "ENTERTAINMENT_MUSIC_AND_AUDIO", "TRAVEL_RENTAL_CARS"];
 
 /** Primary categories that are fixed bills rather than subscriptions to second-guess. */
 const BILLS = ["RENT_AND_UTILITIES", "LOAN_PAYMENTS", "MEDICAL", "GOVERNMENT_AND_NON_PROFIT", "BANK_FEES"];

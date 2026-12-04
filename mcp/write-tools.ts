@@ -60,7 +60,7 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
     description: "Files 1-50 transactions under a category, recorded as a model decision (category_source 'llm', " +
       "your confidence, needs_review false); the matcher learns from it at half the weight of the owner's own " +
       "choices. Rows the owner categorized (category_source 'user') and transfers are skipped unless `force` " +
-      "is true. Set `owner_decided` only when the owner told you: the row is then recorded as their choice " +
+      "is true; a cleared transfer still waiting for review (source 'user', needs_review true) needs no force. Set `owner_decided` only when the owner told you: the row is then recorded as their choice " +
       "(category_source 'user'), which a forced recategorize never rewrites. " +
       "`dry_run` defaults to true when more than 1 item is passed: run once to preview, then again with " +
       "dry_run false. Get valid ids from `categories`.",
@@ -93,7 +93,9 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
         category_id: t.category_id, category_source: t.category_source, category_confidence: t.category_confidence,
         needs_review: t.needs_review,
       };
-      if ((t.category_source === "user" || t.is_transfer) && !force && t.category_id !== i.category_id) {
+      // A cleared transfer waits for the owner (source 'user', needs_review true): nobody has filed it yet.
+      const owned = t.category_source === "user" && !t.needs_review;
+      if ((owned || t.is_transfer) && !force && t.category_id !== i.category_id) {
         results.push({ id: i.id, status: "skipped", why: "the owner set this category; pass force", before });
         continue;
       }
@@ -102,7 +104,7 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
         category_confidence: owner_decided ? 1 : i.confidence, needs_review: false,
       };
       // A row already filed under this category by the owner keeps their source.
-      const patch: TxnPatch = t.category_source === "user" && t.category_id === i.category_id ?
+      const patch: TxnPatch = owned && t.category_id === i.category_id ?
           { needs_review: false } : after;
       results.push(await apply("set_category", i.id, before, { ...before, ...patch }, reason, dry,
         () => store.updateTxn(i.id, patch)));

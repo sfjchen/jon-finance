@@ -27,6 +27,7 @@ const CAT = {
   mkt: ["GENERAL_MERCHANDISE_ONLINE_MARKETPLACES", "GENERAL_MERCHANDISE", "Shopping"],
   rent: ["RENT_AND_UTILITIES_RENT", "RENT_AND_UTILITIES", "Rent and utilities"],
   bike: ["TRANSPORTATION_BIKES_AND_SCOOTERS", "TRANSPORTATION", "Transportation"],
+  car: ["TRAVEL_RENTAL_CARS", "TRAVEL", "Travel"],
 } as const;
 
 let n = 0;
@@ -146,6 +147,9 @@ for (const d of months("2026-07-01", 5)) more.push(venmo(row(d, "Landlord Person
 for (const [d, a] of [["2026-08-02", 25], ["2026-09-01", 30], ["2026-10-02", 25], ["2026-11-01", 22]] as const) {
   more.push(venmo(row(d, "Friend Person", a, "cafe")));
 }
+const TRIPS = [["2025-11-07", 16.3], ["2025-11-13", 54.39], ["2026-01-25", 68.74], ["2026-10-18", 35.52],
+  ["2026-11-08", 16.3]] as const;
+for (const [d, a] of TRIPS) more.push(row(d, "Car Share", a, "car"));
 more.push(venmo(row("2025-09-22", "Club Friend", 25, "ent")), venmo(row("2026-09-21", "Club Friend", 25, "ent")));
 
 const found = detectRecurring(more, TODAY);
@@ -185,6 +189,11 @@ assert.ok(!scoot.stopped);
 assert.equal(get("Bean Bar"), undefined, "a usual coffee order among other visits is not a subscription");
 assert.equal(get("Big Market"), undefined, "2 equal shopping baskets a year apart are not a yearly plan");
 assert.equal(get("Cinema"), undefined, "2 equal tickets a year apart among other visits are not a yearly plan");
+
+const car = get("Car Share");
+assert.ok(car, "a yearly car-share membership among trips is found");
+assert.equal(car.cadence, "yearly");
+assert.equal(car.lastAmount, 16.3);
 
 const rent = get("Landlord Person");
 assert.ok(rent, "rent to a person at the same amount every month is a series");

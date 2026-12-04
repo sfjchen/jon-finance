@@ -439,6 +439,15 @@ async function main(): Promise<void> {
   assert.match(auditLines().at(-1)!, new RegExp(`"cleared":\\[.*${leg.id}`));
   assert.equal((await call("mark_transfer", clear)).changed, 0);
 
+  // A cleared transfer still waits for review, so filing it needs no force; once filed by the owner it does.
+  const file = { items: [{ id: leg.id, category_id: "GENERAL_MERCHANDISE", confidence: 0.8 }], reason: "a refund" };
+  assert.equal((await call("set_category", file)).changed, 1);
+  assert.equal(leg.category_source, "llm");
+  assert.equal(leg.needs_review, false);
+  Object.assign(leg, { category_source: "user" });
+  const again = await call("set_category", { ...file, items: [{ ...file.items[0]!, category_id: "TRAVEL" }] });
+  assert.equal((again.results as Array<{ status: string }>)[0]!.status, "skipped");
+
   await client.close();
   rmSync(dir, { recursive: true, force: true });
   console.log("mcp ok");

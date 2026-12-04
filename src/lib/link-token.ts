@@ -19,7 +19,8 @@ export interface LinkClient {
 /**
  * Creates a link token and returns it. With `item` (its opened access token and stored error code), the token opens
  * update mode for that Item, with no products and account selection on when the bank reported new accounts. A new
- * Item asks for 2 years of history and, in production, gets the webhook URL registered.
+ * Item asks for 2 years of history. In production both register the webhook URL, so a Fix also repoints an Item
+ * whose webhook was never set or went stale.
  */
 export async function createLinkToken(
   plaid: LinkClient, env: PlaidEnv, siteUrl: string, item?: { accessToken: string; errorCode: string | null },
@@ -29,6 +30,7 @@ export async function createLinkToken(
     client_name: "personal-finance",
     country_codes: PLAID_COUNTRY_CODES,
     language: "en",
+    ...(env === "production" ? { webhook: `${siteUrl}/api/plaid/webhook` } : {}),
     // OAuth institutions (Chase, WF, US Bank) return here. Must be registered in the Plaid dashboard for production.
     ...(env === "production" ? { redirect_uri: `${siteUrl}/accounts` } : {}),
   };
@@ -41,7 +43,6 @@ export async function createLinkToken(
     products: PLAID_PRODUCTS,
     optional_products: PLAID_OPTIONAL_PRODUCTS,
     transactions: { days_requested: 730 },
-    ...(env === "production" ? { webhook: `${siteUrl}/api/plaid/webhook` } : {}),
   };
   const { data } = await plaid.linkTokenCreate(req);
   return data.link_token;

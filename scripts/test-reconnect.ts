@@ -46,7 +46,7 @@ async function checkLinkToken() {
     assert.ok(!(k in fix), `update mode sends no ${k}`);
   }
   assert.equal(fix.redirect_uri, `${SITE}/accounts`, "OAuth banks return to the Accounts page");
-  assert.equal(fix.webhook, undefined, "update mode keeps the webhook set at link or by plaid:webhooks");
+  assert.equal(fix.webhook, `${SITE}/api/plaid/webhook`, "a Fix in production repoints the Item's webhook");
   assert.deepEqual(fix.user, { client_user_id: "owner" });
   assert.deepEqual(fix.country_codes, ["US"]);
 
