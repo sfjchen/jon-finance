@@ -399,6 +399,18 @@ isOneToOne: false
                     "as_of"?: string,"body"?: string,"created_at"?: string,"id"?: string,"source"?: string | null,"stance"?: string | null,"ticker"?: string | null,"title"?: string,"updated_at"?: string
                   }
                   Relationships: []
+                },"recurring_cancels": {
+                  Row: {
+                    "cancelled_on": string,"created_at": string,"merchant_norm": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cancelled_on"?: string,"created_at"?: string,"merchant_norm": string
+                  }
+                  Update: {
+                    "cancelled_on"?: string,"created_at"?: string,"merchant_norm"?: string
+                  }
+                  Relationships: []
                 },"shared_expenses": {
                   Row: {
                     "created_at": string,"expected_back": number | null,"shares": NonNullable<Json>,"transaction_id": string,"updated_at": string,"written_off": boolean

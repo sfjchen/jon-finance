@@ -195,6 +195,16 @@ assert.ok(car, "a yearly car-share membership among trips is found");
 assert.equal(car.cadence, "yearly");
 assert.equal(car.lastAmount, 16.3);
 
+const cancels = new Map([["Calm App", "2026-11-28"], ["Chat AI", "2026-01-01"], ["Auto Insurer", "2026-11-09"]]);
+const withCancels = detectRecurring(more, TODAY, cancels);
+const after = (m: string) => withCancels.find((x) => x.merchant === m)!;
+assert.ok(after("Calm App").stopped && !after("Calm App").chargedAfterCancel, "a cancelled plan stops at once");
+assert.equal(after("Calm App").cancelledOn, "2026-11-28");
+assert.ok(after("Chat AI").chargedAfterCancel && !after("Chat AI").stopped, "a charge after the cancel is flagged");
+assert.ok(after("Auto Insurer").stopped && !after("Auto Insurer").chargedAfterCancel,
+  "a charge posted 2 days before the cancel date is not after it");
+assert.equal(after("Code Tool").cancelledOn, null);
+
 const rent = get("Landlord Person");
 assert.ok(rent, "rent to a person at the same amount every month is a series");
 assert.equal(rent.cadence, "monthly");

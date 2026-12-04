@@ -34,9 +34,16 @@ export interface Series {
   categoryName: string | null;
   /** True for a fixed-price, monthly-or-slower charge in a subscription-like category: worth a review. */
   sub: boolean;
-  /** True when the last charge is older than 1.5 cadences. */
+  /** True when the last charge is older than 1.5 cadences, or the owner cancelled it and nothing charged since. */
   stopped: boolean;
+  /** The date the owner marked it cancelled, or null. */
+  cancelledOn: string | null;
+  /** True when a charge posted more than `CANCEL_GRACE_DAYS` after the owner cancelled. */
+  chargedAfterCancel: boolean;
 }
+
+/** Days after a cancel in which a charge still counts as made before it (cards post 1-3 days late). */
+export const CANCEL_GRACE_DAYS = 3;
 
 const CADENCES: ReadonlyArray<{ name: Cadence; days: number; lo: number; hi: number }> = [
   { name: "weekly", days: 7, lo: 5, hi: 9 },
@@ -134,7 +141,7 @@ function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, 
     monthly: cad.name === "monthly" ? last.a : (last.a * 30.4375) / cad.days, prior, creep: last.a > prior * 1.1,
     count: ch.length, categoryId: last.r.category_primary, categoryName: last.r.category_primary_name,
     sub: fixed && cad.days >= 30 && !BILLS.includes(prim),
-    stopped: dayDiff(last.d, today) > cad.days * 1.5,
+    stopped: dayDiff(last.d, today) > cad.days * 1.5, cancelledOn: null, chargedAfterCancel: false,
   };
 }
 
@@ -145,9 +152,13 @@ function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, 
  * as a whole fail, each amount charged 3+ times to the cent (2+ for bills and subscriptions) is tried alone and the plan charged
  * most recently wins, which finds a plan among usage overages, trials and one-offs; food, gas and rideshare skip
  * this so a usual coffee order is not a subscription. Gaps over 2.5 cadences are pauses and do not break a
- * series. Same-day charges per merchant are summed. Returns series sorted by monthly cost, biggest first.
+ * series. Same-day charges per merchant are summed. `cancels` maps a merchant key to the date the owner cancelled
+ * it: that series counts as stopped unless a charge posted after the cancel (and its grace days), which flags it.
+ * Returns series sorted by monthly cost, biggest first.
  */
-export function detectRecurring(rows: LedgerRow[], today: string): Series[] {
+export function detectRecurring(
+  rows: LedgerRow[], today: string, cancels: ReadonlyMap<string, string> = new Map(),
+): Series[] {
   const by = new Map<string, Map<string, { a: number; r: LedgerRow }>>();
   for (const r of rows) {
     if (!isOutflow(r)) continue;
@@ -166,7 +177,14 @@ export function detectRecurring(rows: LedgerRow[], today: string): Series[] {
       .map(([c]) => classify(m, ch.filter((x) => Math.round(x.a * 100) === c), today))
       .filter((x): x is Series => x !== null)
       .sort((a, b) => b.lastDate.localeCompare(a.lastDate) || b.count - a.count))[0];
-    if (s) out.push(s);
+    if (!s) continue;
+    const c = cancels.get(m);
+    if (c) {
+      s.cancelledOn = c;
+      s.chargedAfterCancel = dayDiff(c, s.lastDate) > CANCEL_GRACE_DAYS;
+      s.stopped ||= !s.chargedAfterCancel;
+    }
+    out.push(s);
   }
   return out.sort((a, b) => b.monthly - a.monthly);
 }

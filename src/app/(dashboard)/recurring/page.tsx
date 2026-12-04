@@ -1,7 +1,8 @@
 /**
  * Recurring page: subscriptions and bills detected from 2 years of ledger history. Shows a KPI strip,
  * charges due in the next 14 days, the active series by monthly cost with price-increase badges, and
- * series that stopped charging.
+ * series that stopped charging. The owner marks a subscription cancelled from its row; it moves to Stopped at
+ * once, and a charge after the cancel date keeps it active with a warning.
  */
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
@@ -13,6 +14,7 @@ import { KpiTile } from "@/components/kpi-tile";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Section } from "@/components/section";
+import { CancelButton } from "./cancel-button";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Recurring" };
@@ -24,11 +26,16 @@ function Merchant({ s }: { s: Series }) {
   return <Link href={merchantHref(s.merchant)} className="hover:underline underline-offset-2">{s.merchant}</Link>;
 }
 
-/** Loads 2 years of ledger rows, detects recurring series, and renders the KPIs and tables. */
+/** Loads 2 years of ledger rows and the owner's cancels, detects recurring series, and renders the KPIs and tables. */
 export default async function RecurringPage() {
   const { supabase } = await requireOwner();
   const today = isoDate();
-  const all = detectRecurring(await loadLedger(supabase, addDays(today, -HISTORY_DAYS)), today);
+  const [rows, { data: cancels, error }] = await Promise.all([
+    loadLedger(supabase, addDays(today, -HISTORY_DAYS)),
+    supabase.from("recurring_cancels").select("merchant_norm, cancelled_on"),
+  ]);
+  if (error) throw error;
+  const all = detectRecurring(rows, today, new Map((cancels ?? []).map((c) => [c.merchant_norm, c.cancelled_on])));
   const active = all.filter((s) => !s.stopped);
   const stopped = all.filter((s) => s.stopped).sort((a, b) => b.lastDate.localeCompare(a.lastDate));
   const creeps = active.filter((s) => s.creep);
@@ -97,7 +104,14 @@ export default async function RecurringPage() {
                         Price up from {money(s.prior)}
                       </Badge>
                     ) : null}
-                    {s.sub ? <Badge variant="secondary">Subscription, review</Badge> : null}
+                    {s.chargedAfterCancel && s.cancelledOn ? (
+                      <Badge variant="outline" className="text-down">
+                        Charged after you cancelled {shortDate(s.cancelledOn)}
+                      </Badge>
+                    ) : s.sub ? <Badge variant="secondary">Subscription, review</Badge> : null}
+                    <span className="ml-auto">
+                      <CancelButton merchant={s.merchant} undo={s.chargedAfterCancel} />
+                    </span>
                   </div>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{s.cadence}</TableCell>
@@ -111,7 +125,7 @@ export default async function RecurringPage() {
       </Section>
 
       <Section
-        title="Stopped" hint="last charge older than 1.5 cadences"
+        title="Stopped" hint="cancelled, or last charge older than 1.5 cadences"
         empty={stopped.length === 0 && "Nothing has stopped charging."}
       >
         <Table>
@@ -126,7 +140,17 @@ export default async function RecurringPage() {
           <TableBody>
             {stopped.map((s) => (
               <TableRow key={s.merchant}>
-                <TableCell><Merchant s={s} /></TableCell>
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    <span className="truncate"><Merchant s={s} /></span>
+                    {s.cancelledOn ? (
+                      <>
+                        <Badge variant="secondary">Cancelled {shortDate(s.cancelledOn)}</Badge>
+                        <CancelButton merchant={s.merchant} undo />
+                      </>
+                    ) : null}
+                  </div>
+                </TableCell>
                 <TableCell className="text-muted-foreground">{s.cadence}</TableCell>
                 <TableCell className="tabular-nums">{shortDate(s.lastDate)}</TableCell>
                 <TableCell className="text-right"><Amount value={-s.lastAmount} /></TableCell>

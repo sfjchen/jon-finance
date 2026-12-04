@@ -165,17 +165,20 @@ export function registerReadTools(server: McpServer, ctx: Ctx): void {
   server.registerTool("recurring", {
     title: "Recurring charges",
     description: "Subscriptions and bills detected from 2 years of charges: cadence, typical and last amount, next " +
-      "expected date, monthly cost, price increases (creep) and the ones due in the next 14 days. Same as the " +
-      "Recurring page.",
+      "expected date, monthly cost, price increases (creep) and the ones due in the next 14 days. A series the " +
+      "owner marked cancelled is stopped, unless it charged after the cancel date (charged_after_cancel). Same " +
+      "as the Recurring page.",
     inputSchema: { include_stopped: z.boolean().default(false).describe("Also list series that stopped charging") },
     annotations: READ,
   }, ({ include_stopped }) => guarded(async () => {
     const today = ctx.today();
-    const all = detectRecurring(await store.ledger(addDays(today, -RECURRING_DAYS)), today);
+    const [rows, cancels] = await Promise.all([store.ledger(addDays(today, -RECURRING_DAYS)), store.cancels()]);
+    const all = detectRecurring(rows, today, cancels);
     const view = (s: (typeof all)[number]) => ({
       merchant: redact(s.merchant), cadence: s.cadence, typical: s.typical, last_amount: s.lastAmount,
       last_date: s.lastDate, next: s.next, monthly: s.monthly, price_increase: s.creep, prior_typical: s.prior,
-      subscription: s.sub, category: s.categoryName, charges: s.count,
+      subscription: s.sub, category: s.categoryName, charges: s.count, cancelled_on: s.cancelledOn,
+      charged_after_cancel: s.chargedAfterCancel,
     });
     const active = all.filter((s) => !s.stopped);
     return reply({

@@ -26,7 +26,8 @@ Single-user, read-only personal finance insights app. Data flows one way: instit
 │       securities, investment_transactions, security_prices         │
 │ enrichment: categories, merchants, category_rules, llm_cache       │
 │ sharing: reimbursement_links, shared_expenses, person_aliases      │
-│ config: cards, allowed_users, user_settings, stock_notes           │
+│ config: cards, allowed_users, user_settings, stock_notes,          │
+│   recurring_cancels                                                │
 │ RLS: owner-only read; pipeline writes via service role             │
 └────────────────────────────────────────────────────────────────────┘
 ```
@@ -86,7 +87,7 @@ See `supabase/migrations/0001_init.sql` for the authoritative DDL. Key choices:
 | `/reimbursements` | Review tab: payments to sort and repayments to link, grouped by person or outing, with the evidence rows, 1-click accept, bulk accept with undo, keys j/k/a/r/c, a family switch per person (a `category_rules` row that files their payments as transfers). Owed and Settled tabs: still owed per purchase and per person | done |
 | `/accounts` | Accounts by institution, balances, Link button, CSV upload; a connection that needs attention (sign-in, webhook warning, consent ending within 30 days, sync stopped) shows 1 plain line and a Fix button (update mode, then `/api/plaid/repair` resets and syncs it). The home page's "Anything look off?" card links here with a sync health line | slice |
 | `/cash-flow` | Month KPIs, on-demand Gemini summary, categories vs last month and 3-month avg ("▲ high" flags), 12-month trend, 50/30/20, top merchants, largest purchases; `[`/`]` switch months; every number links to its rows | done (no Sankey, no MAD anomalies) |
-| `/recurring` | Detected subscriptions and bills, upcoming 14 days, price increases, stopped series | done |
+| `/recurring` | Detected subscriptions and bills, upcoming 14 days, price increases, stopped series; a Cancelled button (`recurring_cancels`) stops a series at once and flags any later charge | done |
 | `/cards` | Balance, utilization, due dates from Plaid liabilities; which-card matrix; reward leak over 90 days | done (no Discover activation or cap tracking) |
 | `/investments` | All / Taxable / Roth tabs, holdings, gain, allocation, concentration flag, TWR/XIRR vs SPY, recent activity, watchlist, portfolio notes | done (no lots, wash-sale scan) |
 | `/investments/[ticker]` | Live price, my position, chart vs SPY with my trades, risk and return stats, thesis and journal, SEC filings, my transactions | done |

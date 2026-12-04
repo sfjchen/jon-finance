@@ -111,6 +111,7 @@ const store: Store = {
   links: async () => links.map((l) => ({ ...l, reasons: [...l.reasons] })),
   shared: async () => [],
   aliases: async () => new Map(aliases),
+  cancels: async () => new Map(),
   snapshots: async () => [],
   flows: async () => [],
   netWorthDaily: async () => [
