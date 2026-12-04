@@ -518,6 +518,13 @@ isOneToOne: false
                 }
           }
           Views: {
+            "v_latest_holdings": {
+                  Row: {
+                    "account_id": string,"as_of": string,"cost_basis": number | null,"institution_price": number | null,"institution_value": number | null,"quantity": number,"security_id": string
+                  }
+                  ComputedFields: never
+                  Relationships: []
+                }
             "v_ledger": {
                   Row: {
                     "account_id": string,"account_kind": Database["public"]['Enums']["account_kind"],"account_name": string,"amount": number,"authorized_date": string | null,"card_id": string | null,"category_bucket": Database["public"]['Enums']["budget_bucket"] | null,"category_color": string | null,"category_confidence": number | null,"category_id": string | null,"category_kind": Database["public"]['Enums']["category_kind"] | null,"category_name": string | null,"category_primary": string | null,"category_primary_name": string | null,"category_source": Database["public"]['Enums']["category_source"],"created_at": string,"currency": string,"id": string,"institution_name": string,"is_excluded": boolean,"is_transfer": boolean,"location": Json | null,"logo_url": string | null,"merchant_id": string | null,"merchant_norm": string,"merchant_raw": string | null,"needs_review": boolean,"net_amount": number | null,"notes": string | null,"payment_channel": string | null,"pending": boolean,"pending_source_id": string | null,"plaid_pfc_confidence": string | null,"plaid_pfc_detailed": string | null,"plaid_pfc_primary": string | null,"posted_date": string,"raw": Json | null,"raw_description": string,"reimbursed_amount": number | null,"source": Database["public"]['Enums']["data_source"],"source_id": string,"superseded_by": string | null,"transfer_group_id": string | null,"updated_at": string,"website": string | null
@@ -587,6 +594,9 @@ isOneToOne: false
                 }
           }
           Functions: {
+            "price_series":
+{ Args: { "since": string,"tickers": string[] }; Returns: { "closes": number[],"dates": string[],"ticker": string }[]
+                           }
             "is_owner":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            }

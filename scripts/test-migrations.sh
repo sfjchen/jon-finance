@@ -187,5 +187,21 @@ begin
   assert not exists (select 1 from pg_policies where schemaname = 'public'
     and (qual = 'is_owner()' or with_check = 'is_owner()')), 'no bare is_owner() policy';
 end $$;
+
+-- Investments reads: price_series returns 1 row per ticker from `since`, v_latest_holdings keeps the newest snapshot.
+do $$
+declare a uuid; s uuid; r record;
+begin
+  insert into accounts (institution_name, kind, name, source) values ('T', 'investment', 'Brokerage', 'csv')
+    returning id into a;
+  insert into securities (ticker, name, type) values ('TSTX', 'Test', 'etf') returning id into s;
+  insert into security_prices (security_id, date, close) values
+    (s, '2026-01-01', 1), (s, '2026-01-03', 3), (s, '2026-01-02', 2);
+  select * into r from price_series(array['TSTX'], '2026-01-02');
+  assert r.dates = array['2026-01-02', '2026-01-03']::date[] and r.closes = array[2, 3]::numeric[], 'price_series';
+  insert into holdings (account_id, security_id, as_of, quantity) values (a, s, '2026-01-01', 1), (a, s, '2026-02-01', 2);
+  assert (select array_agg(quantity) from v_latest_holdings where account_id = a) = array[2]::numeric[], 'latest';
+  assert not has_table_privilege('anon', 'v_latest_holdings', 'select'), 'anon reads holdings';
+end $$;
 SQL
 echo "migrations apply cleanly and the reimbursement views, stock notes, RLS and grant checks pass"

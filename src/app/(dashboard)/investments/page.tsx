@@ -19,19 +19,18 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PortfolioPanel, type PanelData } from "./investments-view";
 import { Watchlist, type WatchRow } from "./watchlist";
 import { Notes } from "./[ticker]/notes";
-import { BENCHMARK, loadPortfolio, loadPrices } from "./load";
+import { BENCHMARK, HISTORY, loadPortfolio, loadPrices, priceTickers } from "./load";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Investments" };
 
 const RECENT = 15;
-/** Days of closes loaded, enough for every window. */
-const HISTORY = 760;
 
 /** Loads the portfolio, prices and notes, then renders the All | Taxable | Roth tabs and the watchlist. */
 export default async function InvestmentsPage() {
   const { supabase } = await requireOwner();
-  const { accts, held, secs, txns: allTx, notes } = await loadPortfolio(supabase);
+  const port = await loadPortfolio(supabase);
+  const { accts, held, secs, txns: allTx, notes } = port;
   if (accts.length === 0 && notes.length === 0) {
     return (
       <Card className="p-6 shadow-none">
@@ -44,22 +43,10 @@ export default async function InvestmentsPage() {
     );
   }
 
-  // Performance inputs: a security's ticker (else its name) keys its quantities and prices, and cash equivalents
-  // price at 1.
+  // Performance inputs: a security's ticker (else its name) keys its quantities and prices.
   const key = (id: string | null) => (id ? secs.get(id)?.ticker || secs.get(id)?.name || null : null);
-  const flat = new Set([...secs.values()].filter((x) => x.is_cash_equivalent || x.asset_class === "cash")
-    .map((x) => x.ticker || x.name || ""));
   const today = isoDate();
-  const heldIds = new Set(held.filter((h) => h.quantity !== 0).map((h) => h.security_id));
-  const heldTickers = new Set([...heldIds].map((id) => secs.get(id)?.ticker).filter(Boolean));
-  const watched = [...new Set(notes.flatMap((n) => (n.ticker && !heldTickers.has(n.ticker) ? [n.ticker] : [])))];
-  // Prices every security held now or traded within the longest window (so sold positions count), except cash,
-  // derivatives (options) and crypto, plus the watchlist.
-  const tickers = [...new Set([BENCHMARK, ...watched, ...[...held.map((h) => h.security_id),
-    ...allTx.filter((x) => x.date >= addDays(today, -HISTORY)).map((x) => x.security_id)]
-    .map((id) => secs.get(id ?? ""))
-    .filter((x) => x && !["cash", "derivative", "cryptocurrency"].includes(x.type ?? ""))
-    .map((x) => x?.ticker ?? "")])].filter((t) => t && !flat.has(t));
+  const { tickers, flat, watched } = priceTickers(port, today);
   const { prices, missing } = await loadPrices(supabase, tickers, addDays(today, -HISTORY));
 
   const defs = [

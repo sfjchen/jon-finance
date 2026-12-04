@@ -215,18 +215,14 @@ export function supabaseStore(db: Db): Store {
       })),
     cards: async () => ok(await db.from("cards").select("id, name, reward_program, credit_limit").order("sort"))
       .map((c) => ({ ...c, credit_limit: num(c.credit_limit) })),
-    holdings: async (accountIds) => (await Promise.all(accountIds.map(async (id) => {
-      const [last] = ok(await db.from("holdings").select("as_of").eq("account_id", id)
-        .order("as_of", { ascending: false }).limit(1));
-      if (!last) return [];
-      return (await pageAll((from, to) => db.from("holdings")
-        .select("account_id, security_id, as_of, quantity, cost_basis, institution_price, institution_value")
-        .eq("account_id", id).eq("as_of", last.as_of).order("security_id").range(from, to)))
-        .map((r) => ({
-          ...r, quantity: Number(r.quantity), cost_basis: num(r.cost_basis),
-          institution_price: num(r.institution_price), institution_value: num(r.institution_value),
-        }));
-    }))).flat(),
+    holdings: async (accountIds) => accountIds.length === 0 ? [] : (await pageAll((from, to) => db
+      .from("v_latest_holdings")
+      .select("account_id, security_id, as_of, quantity, cost_basis, institution_price, institution_value")
+      .in("account_id", accountIds).order("account_id").order("security_id").range(from, to)))
+      .map((r) => ({
+        ...r, quantity: Number(r.quantity), cost_basis: num(r.cost_basis),
+        institution_price: num(r.institution_price), institution_value: num(r.institution_value),
+      })),
     securities: async () => (await pageAll((from, to) => db.from("securities")
       .select("id, ticker, name, type, asset_class, close_price, is_cash_equivalent").order("id").range(from, to)))
       .map((s) => ({ ...s, close_price: num(s.close_price) })),
@@ -255,18 +251,12 @@ export function supabaseStore(db: Db): Store {
       .order("as_of", { ascending: false })) as Note[],
     closes: async (tickers, since) => {
       const out = new Map<string, Closes>();
-      const secs = tickers.length ? ok(await db.from("securities").select("id, ticker").in("ticker", tickers)) : [];
-      const tickerOf = new Map(secs.map((s) => [s.id, s.ticker!]));
-      if (tickerOf.size === 0) return out;
-      const rows = await pageAll((from, to) => db.from("security_prices").select("security_id, date, close")
-        .in("security_id", [...tickerOf.keys()]).gte("date", since).order("security_id").order("date").range(from, to));
+      if (tickers.length === 0) return out;
       // 2 securities rows can share a ticker, so closes merge by date and come back sorted.
-      const by = new Map<string, Map<string, number>>();
-      for (const r of rows) {
-        const t = tickerOf.get(r.security_id)!;
-        by.set(t, (by.get(t) ?? new Map()).set(r.date, Number(r.close)));
+      for (const r of ok(await db.rpc("price_series", { tickers, since }))) {
+        const m = new Map(r.dates.map((d, k): [string, number] => [d, Number(r.closes[k])]));
+        out.set(r.ticker, [...m].sort((a, b) => a[0].localeCompare(b[0])));
       }
-      for (const [t, m] of by) out.set(t, [...m].sort((a, b) => a[0].localeCompare(b[0])));
       return out;
     },
     upsertNote: async (note) => {

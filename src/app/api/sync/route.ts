@@ -5,6 +5,8 @@ import { syncAllItems, withPipelineLock } from "@/lib/pipeline/sync";
 import { categorizePending } from "@/lib/pipeline/categorize";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { isoDate } from "@/lib/format";
+import { ensurePrices } from "@/lib/pipeline/prices";
+import { loadPortfolio, priceTickers } from "@/app/(dashboard)/investments/load";
 import type { Json } from "@/types/database";
 
 export const runtime = "nodejs";
@@ -23,9 +25,12 @@ async function run(req: Request, trigger: "manual" | "cron") {
       await detectReimbursements(db, isoDate(new Date(Date.now() - 730 * 86_400_000)));
       return cat;
     });
+  // Refreshes yesterday's closes so the Investments page renders from stored prices without waiting on Yahoo.
+  const prices = await ensurePrices(db, priceTickers(await loadPortfolio(db), isoDate()).tickers)
+    .then((m) => ({ missing: Object.keys(m).length }), (e: unknown) => ({ error: String(e) }));
   // Touch analytics_cache so Supabase sees activity even when there are no Items (keepalive).
-  await db.from("analytics_cache").upsert({ key: "last_sync", payload: { at: new Date().toISOString(), results } as unknown as NonNullable<Json> });
-  return NextResponse.json({ ok: true, results, recategorized });
+  await db.from("analytics_cache").upsert({ key: "last_sync", payload: { at: new Date().toISOString(), results, prices } as unknown as NonNullable<Json> });
+  return NextResponse.json({ ok: true, results, recategorized, prices });
 }
 
 /** Vercel Cron calls GET with Authorization: Bearer CRON_SECRET. */

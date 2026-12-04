@@ -25,6 +25,8 @@ const TIMEOUT_MS = 10_000;
 const CHUNK = 500;
 const US_TICKER = /^[A-Z][A-Z0-9]{0,5}([.-][A-Z])?$/;
 const RETRY_DAYS = 7;
+/** Tickers fetched at once: enough to overlap round trips, few enough not to look like a burst to Yahoo. */
+const PARALLEL = 4;
 
 export interface PriceRefresh {
   /** Rows written. */
@@ -101,15 +103,16 @@ export async function refreshPrices(
     const ids = new Map<string, string>();
     for (const s of secs ?? []) if (s.ticker && !ids.has(s.ticker)) ids.set(s.ticker, s.id);
     const first = addDays(today, -HISTORY_DAYS);
-    for (const t of want) {
+    // Fills one ticker: adds its securities row if needed, then fetches the dates after its latest stored close.
+    const fill = async (t: string) => {
       const seen = res.missing[t];
-      if (seen && daysBetween(seen, today) < RETRY_DAYS) continue;
+      if (seen && daysBetween(seen, today) < RETRY_DAYS) return;
       if (!ids.has(t)) {
         const { data, error: e } = await db.from("securities").insert({ ticker: t, name: t, type: "etf" })
           .select("id").single();
         if (e || !data) {
           res.warnings.push(`${t}: could not add a securities row (${e?.message ?? "no row"})`);
-          continue;
+          return;
         }
         ids.set(t, data.id);
       }
@@ -117,7 +120,7 @@ export async function refreshPrices(
       const { data: last } = await db.from("security_prices").select("date").eq("security_id", id)
         .order("date", { ascending: false }).limit(1);
       let from = last?.[0] ? addDays(last[0].date, 1) : first;
-      if (from >= today) continue;
+      if (from >= today) return;
       try {
         // Runs once, or twice when a split inside the new dates means the stored closes need rescaling.
         for (;;) {
@@ -161,7 +164,11 @@ export async function refreshPrices(
         res.failed.push(t);
         res.warnings.push(`${t}: ${e instanceof Error ? e.message : "request failed"}`);
       }
-    }
+    };
+    const queue = [...want];
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => {
+      for (let t = queue.shift(); t; t = queue.shift()) await fill(t);
+    }));
   } catch (e) {
     res.warnings.push(e instanceof Error ? e.message : "price refresh failed");
   }
@@ -169,32 +176,46 @@ export async function refreshPrices(
 }
 
 /** The `analytics_cache` row that records the last refresh day, the tickers it covered and `missing`. */
-interface Guard {
+export interface PriceGuard {
   day?: string;
   tickers?: string[];
   missing?: Record<string, string>;
 }
 
+/** Reads the refresh guard, or null when there is none yet or the read fails. */
+export async function priceGuard(db: AdminClient): Promise<PriceGuard | null> {
+  const { data } = await db.from("analytics_cache").select("payload").eq("key", "prices_refreshed").maybeSingle();
+  return (data?.payload as PriceGuard | null | undefined) ?? null;
+}
+
+/** Lists the tickers the guard has not covered today, which a refresh would fetch. */
+export function staleTickers(guard: PriceGuard | null, tickers: string[]): string[] {
+  const seen = guard?.day === isoDate() ? guard.tickers ?? [] : [];
+  return tickers.filter((t) => !seen.includes(t));
+}
+
 /**
  * Refreshes closes at most once a day, and again whenever a ticker outside the day's covered set is asked for,
- * keeping the covered set as the union of every caller's tickers that day. Returns `missing` (tickers the source
- * has no data for). Never throws: on failure the stored closes stay and `missing` is what the guard last held.
+ * keeping the covered set as the union of every caller's tickers that day. Takes the guard when the caller already
+ * read it. Returns `missing` (tickers the source has no data for). Never throws: on failure the stored closes stay
+ * and `missing` is what the guard last held.
  */
-export async function ensurePrices(db: AdminClient, tickers: string[]): Promise<Record<string, string>> {
+export async function ensurePrices(
+  db: AdminClient, tickers: string[], guard?: PriceGuard | null,
+): Promise<Record<string, string>> {
   let missing: Record<string, string> = {};
   try {
-    const today = isoDate();
-    const { data } = await db.from("analytics_cache").select("payload").eq("key", "prices_refreshed").maybeSingle();
-    const prev = data?.payload as Guard | null | undefined;
+    const prev = guard === undefined ? await priceGuard(db) : guard;
     missing = prev?.missing ?? {};
-    const seen = prev?.day === today ? prev.tickers ?? [] : [];
-    const fresh = tickers.filter((t) => !seen.includes(t));
+    const fresh = staleTickers(prev, tickers);
     if (fresh.length === 0) return missing;
+    const today = isoDate();
+    const seen = prev?.day === today ? prev.tickers ?? [] : [];
     const res = await refreshPrices(db, prev?.day === today ? fresh : tickers, missing);
     missing = res.missing;
     // A ticker whose fetch failed (rate limit, timeout) stays uncovered, so the next load retries it today.
     const done = [...new Set([...seen, ...tickers])].filter((t) => !res.failed.includes(t.trim().toUpperCase()));
-    const payload: Guard = { day: today, tickers: done, missing };
+    const payload: PriceGuard = { day: today, tickers: done, missing };
     await db.from("analytics_cache").upsert({ key: "prices_refreshed", payload: payload as never });
   } catch {
     // Prices stay as stored; callers show why a number is unavailable.
