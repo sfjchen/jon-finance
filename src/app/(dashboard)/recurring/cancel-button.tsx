@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { setCancelled } from "./actions";
 
-/** Renders "Cancelled" (or "Undo" when `undo`), disabled while saving, and toasts the outcome. */
+/** Renders "Mark cancelled" (or "Undo" when `undo`), disabled while saving, and toasts the outcome with an undo. */
 export function CancelButton({ merchant, undo = false }: { merchant: string; undo?: boolean }) {
   const [pending, start] = useTransition();
   return (
@@ -17,11 +17,13 @@ export function CancelButton({ merchant, undo = false }: { merchant: string; und
       title={undo ? "Move it back to active" : "I cancelled this: list it as stopped and flag any later charge"}
       onClick={() => start(async () => {
         const res = await setCancelled({ merchant, cancelled: !undo });
-        if (res.ok) toast.success(res.note);
-        else toast.error(res.error);
+        if (!res.ok) return void toast.error(res.error);
+        toast.success(`${merchant}: ${res.note}`, undo ? undefined : {
+          action: { label: "Undo", onClick: () => void setCancelled({ merchant, cancelled: false }) },
+        });
       })}
     >
-      {undo ? "Undo" : "Cancelled"}
+      {undo ? "Undo" : "Mark cancelled"}
     </Button>
   );
 }

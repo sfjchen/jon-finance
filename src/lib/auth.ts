@@ -26,12 +26,23 @@ export function isDevLocal(host: string): boolean {
 }
 
 /**
+ * Returns the signed-in user's id and email from the session JWT, verified locally against the project's ES256
+ * signing keys (`getClaims`, JWKS cached in memory), so a page load costs no Auth server round trip; null when
+ * signed out or the token fails verification. A revoked session stays valid until its JWT expires (1 hour).
+ */
+async function sessionUser(supabase: Awaited<ReturnType<typeof createClient>>) {
+  const { data } = await supabase.auth.getClaims();
+  const c = data?.claims;
+  return c?.sub ? { id: c.sub, email: typeof c.email === "string" ? c.email : undefined } : null;
+}
+
+/**
  * For Server Components: redirects to /login unless the signed-in user is the owner. Cached per request, so the
  * layout and the page share 1 auth round trip and 1 client.
  */
 export const requireOwner = cache(async () => {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await sessionUser(supabase);
   if (!user || !isAllowedEmail(user.email)) redirect("/login");
   return { supabase, user };
 });
@@ -41,7 +52,6 @@ export async function isAuthorizedRequest(req: Request): Promise<boolean> {
   const auth = req.headers.get("authorization");
   const secret = process.env.CRON_SECRET;
   if (secret && auth === `Bearer ${secret}`) return true;
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await sessionUser(await createClient());
   return !!user && isAllowedEmail(user.email);
 }

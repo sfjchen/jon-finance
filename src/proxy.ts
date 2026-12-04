@@ -27,7 +27,10 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  const { data: { user } } = await supabase.auth.getUser();
+  // getClaims refreshes an expired session (writing the new cookies) and verifies the JWT locally against the
+  // project's signing keys, so the gate costs no Auth server round trip.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims ? { email: typeof data.claims.email === "string" ? data.claims.email : undefined } : null;
   const path = request.nextUrl.pathname;
   const isPublic = PUBLIC_PATHS.some((p) => path.startsWith(p));
   const isApi = path.startsWith("/api/");

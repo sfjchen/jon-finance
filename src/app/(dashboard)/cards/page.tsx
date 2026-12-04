@@ -45,7 +45,7 @@ export default async function CardsPage() {
       .select(`account_id, as_of, last_statement_balance, last_statement_issue_date, next_payment_due_date,
         minimum_payment_amount, last_payment_amount, last_payment_date, is_overdue`)
       // Snapshots are daily; the last 45 days always hold each card's latest without reading years of history.
-      .gte("as_of", shiftDays(today, -45)).order("as_of", { ascending: false }).range(from, to)),
+      .gte("as_of", shiftDays(today, -45)).order("as_of", { ascending: false }).order("account_id").range(from, to)),
     loadLedger(supabase, shiftDays(today, -WINDOW_DAYS)),
   ]);
   const accts = accounts.data ?? [];

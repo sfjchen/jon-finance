@@ -1,29 +1,64 @@
 /**
- * Recurring page: subscriptions and bills detected from 2 years of ledger history. Shows a KPI strip,
- * charges due in the next 14 days, the active series by monthly cost with price-increase badges, and
- * series that stopped charging. The owner marks a subscription cancelled from its row; it moves to Stopped at
- * once, and a charge after the cancel date keeps it active with a warning.
+ * Recurring page: subscriptions and bills detected from 2 years of ledger history. Shows a KPI strip (monthly
+ * cost, what is due in 30 days, what cancelling saves, price increases), the next 30 days as a strip of chips,
+ * the active series by monthly cost with each one's cadence, last and next charge, yearly cost and lifetime total,
+ * and series that stopped. The owner marks a subscription cancelled from its row; it moves to Stopped at once,
+ * and a charge after the cancel date keeps it active with a warning.
  */
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
 import { addDays, dayDiff, detectRecurring, HISTORY_DAYS, merchantHref, type Series } from "@/lib/analytics/recurring";
 import { loadLedger } from "@/lib/analytics/ledger";
-import { isoDate, money, moneyCompact, shortDate } from "@/lib/format";
+import { isoDate, money, moneyCompact, monthLabel, shortDate } from "@/lib/format";
 import { Amount } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { Section } from "@/components/section";
 import { CancelButton } from "./cancel-button";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Recurring" };
 
-const UPCOMING_DAYS = 14;
+const UPCOMING_DAYS = 30;
+/** Charges due this soon are bold in the Next column. */
+const SOON_DAYS = 7;
 
 /** Links a merchant name to the transactions behind it. */
 function Merchant({ s }: { s: Series }) {
   return <Link href={merchantHref(s.merchant)} className="hover:underline underline-offset-2">{s.merchant}</Link>;
+}
+
+/** Renders the merchant link with its category and price, subscription or cancel badges under it. */
+function MerchantCell({ s }: { s: Series }) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5">
+        <span className="truncate font-medium"><Merchant s={s} /></span>
+        {s.chargedAfterCancel && s.cancelledOn ? (
+          <Badge variant="outline" className="text-down">Charged after you cancelled {shortDate(s.cancelledOn)}</Badge>
+        ) : null}
+        {s.creep ? <Badge variant="outline" className="text-down">Up from {money(s.prior)}</Badge> : null}
+        {s.cancelledOn && !s.chargedAfterCancel ? (
+          <Badge variant="secondary">Cancelled {shortDate(s.cancelledOn)}</Badge>
+        ) : null}
+      </div>
+      <p className="text-xs text-muted-foreground truncate">
+        {s.categoryName ?? "Uncategorized"}{s.sub && !s.cancelledOn ? " · subscription" : ""}
+      </p>
+    </div>
+  );
+}
+
+/** Renders the lifetime total and since when, e.g. "$215.88 · 12× since Dec 24". */
+function Paid({ s }: { s: Series }) {
+  return (
+    <div className="text-right">
+      <Amount value={-s.total} />
+      <p className="text-xs text-muted-foreground tabular-nums">{s.count}× since {monthLabel(s.firstDate)}</p>
+    </div>
+  );
 }
 
 /** Loads 2 years of ledger rows and the owner's cancels, detects recurring series, and renders the KPIs and tables. */
@@ -38,88 +73,100 @@ export default async function RecurringPage() {
   const all = detectRecurring(rows, today, new Map((cancels ?? []).map((c) => [c.merchant_norm, c.cancelled_on])));
   const active = all.filter((s) => !s.stopped);
   const stopped = all.filter((s) => s.stopped).sort((a, b) => b.lastDate.localeCompare(a.lastDate));
+  const cancelled = stopped.filter((s) => s.cancelledOn);
   const creeps = active.filter((s) => s.creep);
   const upcoming = active
     .filter((s) => s.next >= today && s.next <= addDays(today, UPCOMING_DAYS))
     .sort((a, b) => a.next.localeCompare(b.next));
   const monthly = active.reduce((t, s) => t + s.monthly, 0);
+  const saved = cancelled.reduce((t, s) => t + s.monthly * 12, 0);
+  const subs = active.filter((s) => s.sub).length;
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-lg font-semibold tracking-tight">Recurring</h1>
+    <div className="space-y-5">
+      <div className="flex items-baseline justify-between gap-3">
+        <h1 className="text-lg font-semibold tracking-tight">Recurring</h1>
+        <p className="text-xs text-muted-foreground">
+          detected from 2 years of charges · mark one cancelled when you cancel it
+        </p>
+      </div>
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile label="Monthly recurring" value={moneyCompact(monthly)} sub={`${money(monthly * 12)} a year`} />
-        <KpiTile label="Active series" value={active.length} sub={`${stopped.length} stopped`} />
+        <KpiTile
+          label="Monthly recurring" value={moneyCompact(monthly)}
+          sub={`${money(monthly * 12)} a year · ${active.length} active, ${subs} subscription${subs === 1 ? "" : "s"}`}
+        />
+        <KpiTile
+          label={`Due in ${UPCOMING_DAYS} days`} value={moneyCompact(upcoming.reduce((t, s) => t + s.lastAmount, 0))}
+          sub={upcoming.length ? upcoming.slice(0, 2).map((s, i) => (
+            <span key={s.merchant}>{i ? ", " : ""}<Merchant s={s} /> {shortDate(s.next)}</span>
+          )) : "nothing due"}
+        />
+        <KpiTile
+          label="Saved by cancelling" value={`${moneyCompact(saved)}/yr`}
+          sub={cancelled.length ? `${cancelled.length} cancelled` : "nothing cancelled yet"}
+        />
         <KpiTile
           label="Price increases" value={creeps.length}
           sub={creeps.length ? creeps.slice(0, 2).map((s, i) => (
             <span key={s.merchant}>{i ? ", " : ""}<Merchant s={s} /></span>
           )) : "none lately"}
         />
-        <KpiTile
-          label="Due in 14 days" value={upcoming.length}
-          sub={upcoming.length ? `${money(upcoming.reduce((t, s) => t + s.lastAmount, 0))} expected` : "nothing due"}
-        />
       </section>
 
-      <Section
-        title="Upcoming, next 14 days" hint="from each series' usual cadence"
-        empty={upcoming.length === 0 && "Nothing expected in the next 14 days."}
-      >
-        <ul className="divide-y divide-border">
+      {upcoming.length ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-muted-foreground mr-1">Next {UPCOMING_DAYS} days</span>
           {upcoming.map((s) => (
-            <li key={s.merchant} className="flex items-center justify-between gap-3 px-4 py-2">
-              <div className="min-w-0">
-                <p className="text-sm truncate"><Merchant s={s} /></p>
-                <p className="text-xs text-muted-foreground">
-                  {shortDate(s.next)} · in {dayDiff(today, s.next)} days · {s.cadence}
-                </p>
-              </div>
-              <Amount value={-s.lastAmount} className="text-sm" />
-            </li>
+            <Link
+              key={s.merchant} href={merchantHref(s.merchant)}
+              className="rounded-md border px-2 py-1 tabular-nums hover:bg-muted"
+              title={`${s.cadence}, expected from its usual cadence`}
+            >
+              {shortDate(s.next)} · {s.merchant} · {money(s.lastAmount)}
+            </Link>
           ))}
-        </ul>
-      </Section>
+        </div>
+      ) : null}
 
       <Section title="Active" hint="by monthly cost" empty={active.length === 0 && "No recurring charges found yet."}>
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Merchant</TableHead>
-              <TableHead>Cadence</TableHead>
+              <TableHead className="hidden sm:table-cell">Cadence</TableHead>
               <TableHead className="text-right">Last</TableHead>
               <TableHead>Next</TableHead>
               <TableHead className="text-right">Per month</TableHead>
+              <TableHead className="hidden md:table-cell text-right">Per year</TableHead>
+              <TableHead className="hidden md:table-cell text-right">Paid so far</TableHead>
+              <TableHead className="w-0" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {active.map((s) => (
-              <TableRow key={s.merchant}>
-                <TableCell>
-                  <div className="flex items-center gap-2">
-                    <span className="truncate"><Merchant s={s} /></span>
-                    {s.creep ? (
-                      <Badge variant="outline" className="text-down">
-                        Price up from {money(s.prior)}
-                      </Badge>
-                    ) : null}
-                    {s.chargedAfterCancel && s.cancelledOn ? (
-                      <Badge variant="outline" className="text-down">
-                        Charged after you cancelled {shortDate(s.cancelledOn)}
-                      </Badge>
-                    ) : s.sub ? <Badge variant="secondary">Subscription, review</Badge> : null}
-                    <span className="ml-auto">
-                      <CancelButton merchant={s.merchant} undo={s.chargedAfterCancel} />
-                    </span>
-                  </div>
-                </TableCell>
-                <TableCell className="text-muted-foreground">{s.cadence}</TableCell>
-                <TableCell className="text-right"><Amount value={-s.lastAmount} /></TableCell>
-                <TableCell className="tabular-nums">{shortDate(s.next)}</TableCell>
-                <TableCell className="text-right"><Amount value={-s.monthly} /></TableCell>
-              </TableRow>
-            ))}
+            {active.map((s) => {
+              const due = dayDiff(today, s.next);
+              return (
+                <TableRow key={s.merchant}>
+                  <TableCell className="max-w-[280px]"><MerchantCell s={s} /></TableCell>
+                  <TableCell className="hidden sm:table-cell text-muted-foreground">{s.cadence}</TableCell>
+                  <TableCell className="text-right">
+                    <Amount value={-s.lastAmount} />
+                    <p className="text-xs text-muted-foreground tabular-nums">{shortDate(s.lastDate)}</p>
+                  </TableCell>
+                  <TableCell className={cn("tabular-nums", due >= 0 && due <= SOON_DAYS && "font-semibold")}>
+                    {shortDate(s.next)}
+                    <p className="text-xs text-muted-foreground font-normal">
+                      {due < 0 ? `${-due}d late` : due === 0 ? "today" : `in ${due}d`}
+                    </p>
+                  </TableCell>
+                  <TableCell className="text-right"><Amount value={-s.monthly} /></TableCell>
+                  <TableCell className="hidden md:table-cell text-right"><Amount value={-s.monthly * 12} /></TableCell>
+                  <TableCell className="hidden md:table-cell"><Paid s={s} /></TableCell>
+                  <TableCell><CancelButton merchant={s.merchant} undo={s.chargedAfterCancel} /></TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </Section>
@@ -132,28 +179,25 @@ export default async function RecurringPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Merchant</TableHead>
-              <TableHead>Cadence</TableHead>
-              <TableHead>Last charge</TableHead>
-              <TableHead className="text-right">Amount</TableHead>
+              <TableHead className="hidden sm:table-cell">Cadence</TableHead>
+              <TableHead className="text-right">Last charge</TableHead>
+              <TableHead className="text-right">Saves a year</TableHead>
+              <TableHead className="hidden md:table-cell text-right">Paid in all</TableHead>
+              <TableHead className="w-0" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {stopped.map((s) => (
-              <TableRow key={s.merchant}>
-                <TableCell>
-                  <div className="flex items-center gap-2">
-                    <span className="truncate"><Merchant s={s} /></span>
-                    {s.cancelledOn ? (
-                      <>
-                        <Badge variant="secondary">Cancelled {shortDate(s.cancelledOn)}</Badge>
-                        <CancelButton merchant={s.merchant} undo />
-                      </>
-                    ) : null}
-                  </div>
+              <TableRow key={s.merchant} className={cn(!s.cancelledOn && "text-muted-foreground")}>
+                <TableCell className="max-w-[280px]"><MerchantCell s={s} /></TableCell>
+                <TableCell className="hidden sm:table-cell text-muted-foreground">{s.cadence}</TableCell>
+                <TableCell className="text-right">
+                  <Amount value={-s.lastAmount} />
+                  <p className="text-xs text-muted-foreground tabular-nums">{shortDate(s.lastDate)}</p>
                 </TableCell>
-                <TableCell className="text-muted-foreground">{s.cadence}</TableCell>
-                <TableCell className="tabular-nums">{shortDate(s.lastDate)}</TableCell>
-                <TableCell className="text-right"><Amount value={-s.lastAmount} /></TableCell>
+                <TableCell className="text-right tabular-nums">{s.cancelledOn ? money(s.monthly * 12) : "—"}</TableCell>
+                <TableCell className="hidden md:table-cell"><Paid s={s} /></TableCell>
+                <TableCell>{s.cancelledOn ? <CancelButton merchant={s.merchant} undo /> : null}</TableCell>
               </TableRow>
             ))}
           </TableBody>

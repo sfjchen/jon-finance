@@ -30,6 +30,9 @@ export interface Series {
   /** True when the latest charge is more than 10% above the earlier median. */
   creep: boolean;
   count: number;
+  /** First charge in the series and the sum of all its charges, positive dollars. */
+  firstDate: string;
+  total: number;
   categoryId: string | null;
   categoryName: string | null;
   /** True for a fixed-price, monthly-or-slower charge in a subscription-like category: worth a review. */
@@ -139,7 +142,8 @@ function classify(m: string, ch: Array<{ d: string; a: number; r: LedgerRow }>, 
     merchant: m, cadence: cad.name, days: cad.days, typical: med, lastDate: last.d, lastAmount: last.a,
     next: cad.days >= 30 ? addMonths(last.d, Math.round(cad.days / 30.4375)) : addDays(last.d, cad.days),
     monthly: cad.name === "monthly" ? last.a : (last.a * 30.4375) / cad.days, prior, creep: last.a > prior * 1.1,
-    count: ch.length, categoryId: last.r.category_primary, categoryName: last.r.category_primary_name,
+    count: ch.length, firstDate: ch[0].d, total: amts.reduce((t, a) => t + a, 0),
+    categoryId: last.r.category_primary, categoryName: last.r.category_primary_name,
     sub: fixed && cad.days >= 30 && !BILLS.includes(prim),
     stopped: dayDiff(last.d, today) > cad.days * 1.5, cancelledOn: null, chargedAfterCancel: false,
   };

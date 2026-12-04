@@ -198,7 +198,7 @@ export function supabaseStore(db: Db): Store {
     statements: async () => (await pageAll((from, to) => db.from("credit_statements")
       .select(`account_id, as_of, last_statement_balance, last_statement_issue_date, next_payment_due_date,
         minimum_payment_amount, last_payment_amount, last_payment_date, is_overdue`)
-      .order("as_of", { ascending: false }).range(from, to)))
+      .order("as_of", { ascending: false }).order("account_id").range(from, to)))
       .map((s) => ({
         ...s, last_statement_balance: num(s.last_statement_balance),
         minimum_payment_amount: num(s.minimum_payment_amount), last_payment_amount: num(s.last_payment_amount),
@@ -211,14 +211,14 @@ export function supabaseStore(db: Db): Store {
       if (!last) return [];
       return (await pageAll((from, to) => db.from("holdings")
         .select("account_id, security_id, as_of, quantity, cost_basis, institution_price, institution_value")
-        .eq("account_id", id).eq("as_of", last.as_of).range(from, to)))
+        .eq("account_id", id).eq("as_of", last.as_of).order("security_id").range(from, to)))
         .map((r) => ({
           ...r, quantity: Number(r.quantity), cost_basis: num(r.cost_basis),
           institution_price: num(r.institution_price), institution_value: num(r.institution_value),
         }));
     }))).flat(),
     securities: async () => (await pageAll((from, to) => db.from("securities")
-      .select("id, ticker, name, type, asset_class, close_price, is_cash_equivalent").range(from, to)))
+      .select("id, ticker, name, type, asset_class, close_price, is_cash_equivalent").order("id").range(from, to)))
       .map((s) => ({ ...s, close_price: num(s.close_price) })),
     investmentTxns: async (accountIds, n) => accountIds.length === 0 ? [] : ok(await db.from("investment_transactions")
       .select("account_id, date, type, name, quantity, price, amount, security_id")

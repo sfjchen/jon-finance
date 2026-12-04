@@ -11,14 +11,23 @@ import type { LinkRow } from "@/lib/reimbursements/summary";
 type Db = SupabaseClient<Database>;
 type Page<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
 
-/** Reads every row of a query 1,000 at a time, which is PostgREST's per-request cap. */
+/** Pages requested at once after a full first page: a 2-year ledger (2-3 pages) then takes 2 round trips, not 3. */
+const PAGE_BATCH = 4;
+
+/**
+ * Reads every row of a query 1,000 at a time, which is PostgREST's per-request cap. A query that fills its first
+ * page asks for the next `PAGE_BATCH` pages in parallel, in order, until one comes back short; the query must
+ * have a stable order (a unique tiebreak column) so parallel ranges neither skip nor repeat rows.
+ */
 export async function pageAll<T>(page: (from: number, to: number) => Page<T>): Promise<T[]> {
   const rows: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await page(from, from + 999);
-    if (error) throw new Error(error.message);
-    rows.push(...(data ?? []));
-    if (!data || data.length < 1000) return rows;
+  for (let from = 0, n = 1; ; from += n * 1000, n = PAGE_BATCH) {
+    const got = await Promise.all(Array.from({ length: n }, (_, i) => page(from + i * 1000, from + i * 1000 + 999)));
+    for (const { data, error } of got) {
+      if (error) throw new Error(error.message);
+      rows.push(...(data ?? []));
+      if (!data || data.length < 1000) return rows;
+    }
   }
 }
 
@@ -54,6 +63,7 @@ export async function loadLinks(db: Db): Promise<LinkRow[]> {
     .from("reimbursement_links")
     .select("id, expense_id, repayment_id, amount, status, source, score, reasons")
     .order("created_at", { ascending: true })
+    .order("id")
     .range(from, to));
   return rows.map((l) => ({
     ...l, amount: Number(l.amount), score: l.score === null ? null : Number(l.score),

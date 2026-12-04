@@ -34,14 +34,14 @@ export async function loadPortfolio(db: Db) {
       if (!last?.[0]) return [];
       const rows = await pageAll((from, to) => db.from("holdings")
         .select("account_id, security_id, as_of, quantity, cost_basis, institution_price, institution_value")
-        .eq("account_id", a.id).eq("as_of", last[0]!.as_of).range(from, to));
+        .eq("account_id", a.id).eq("as_of", last[0]!.as_of).order("security_id").range(from, to));
       return rows.map((r): HoldIn => ({
         ...r, quantity: Number(r.quantity), cost_basis: num(r.cost_basis),
         institution_price: num(r.institution_price), institution_value: num(r.institution_value),
       }));
     })),
     pageAll((from, to) => db.from("securities")
-      .select("id, ticker, name, type, asset_class, close_price, is_cash_equivalent").range(from, to)),
+      .select("id, ticker, name, type, asset_class, close_price, is_cash_equivalent").order("id").range(from, to)),
     ids.length === 0 ? Promise.resolve([]) : pageAll((from, to) => db.from("investment_transactions")
       .select("id, account_id, date, type, subtype, name, security_id, quantity, price, amount")
       .in("account_id", ids).order("date").order("id").range(from, to)),

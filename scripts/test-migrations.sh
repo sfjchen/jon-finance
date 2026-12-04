@@ -164,5 +164,14 @@ begin
   assert not exists (select 1 from category_rules
     where pattern in ('^STANFORD UNIV\w* SU DIRECT', '^ASSOCIATED STUDE') and amount_min is distinct from 0), 'student deposit rules match inflows only';
 end $$;
+
+-- Owner policies evaluate is_owner() once per statement: none is left calling it bare per row.
+do $$
+begin
+  assert (select count(*) from pg_policies where schemaname = 'public'
+    and (qual like '%(select is_owner()%' or qual like '%( SELECT is_owner()%')) > 20, 'owner policies wrapped';
+  assert not exists (select 1 from pg_policies where schemaname = 'public'
+    and (qual = 'is_owner()' or with_check = 'is_owner()')), 'no bare is_owner() policy';
+end $$;
 SQL
-echo "migrations apply cleanly and the reimbursement views and stock notes checks pass"
+echo "migrations apply cleanly and the reimbursement views, stock notes and RLS checks pass"
