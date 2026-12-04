@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Keys } from "@/components/ui/kbd";
 
 /**
  * Sidebar sections, in the order money questions come up: what happened, what it means, where it lives. `key` is
@@ -60,15 +61,17 @@ export function AppSidebar({ email }: { email: string }) {
             className="flex w-full items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <Search className="size-4" strokeWidth={1.75} /> Search
-            <kbd className="ml-auto rounded border border-border bg-muted px-1.5 font-sans text-[11px]">⌘K</kbd>
+            <Keys keys={["mod", "k"]} className="ml-auto" />
           </button>
           {GROUPS.map((g) => (
             <div key={g.title} className="space-y-0.5">
               <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">{g.title}</p>
-              {g.items.map(({ href, label, icon: Icon }) => (
+              {g.items.map(({ href, label, icon: Icon, key }) => (
                 <Link
                   key={href}
                   href={href}
+                  title={`${label} (g then ${key})`}
+                  aria-keyshortcuts={`g ${key}`}
                   aria-current={isActive(href) ? "page" : undefined}
                   className={cn(
                     "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors",

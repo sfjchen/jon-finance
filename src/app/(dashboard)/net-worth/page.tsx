@@ -4,7 +4,7 @@
  */
 import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
-import { isoDate, money, moneyCompact, percentDelta } from "@/lib/format";
+import { isoDate, money, moneyCompact, percentDelta, shortDate } from "@/lib/format";
 import { pageAll } from "@/lib/load";
 import { loadLedger } from "@/lib/analytics/ledger";
 import {
@@ -90,11 +90,17 @@ export default async function NetWorthPage() {
         <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Net worth</p>
         <p className="text-4xl font-semibold tracking-tight tabular-nums mt-1">{money(b.net)}</p>
         <p className="text-sm text-muted-foreground mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span className="flex items-center gap-2"><Delta value={d30} /> past 30 days</span>
-          <span className="flex items-center gap-2">
-            <Delta value={d365} /> past 12 months
-            {d365 !== null && base365 !== null && base365 > 0 ? <span>({percentDelta(d365 / base365)})</span> : null}
-          </span>
+          {d30 === null ? (
+            <span>
+              Changes appear 30 days after full history starts{series[0] ? ` (${shortDate(series[0].as_of)})` : ""}
+            </span>
+          ) : <span className="flex items-center gap-2"><Delta value={d30} /> past 30 days</span>}
+          {d365 === null ? null : (
+            <span className="flex items-center gap-2">
+              <Delta value={d365} /> past 12 months
+              {base365 !== null && base365 > 0 ? <span>({percentDelta(d365 / base365)})</span> : null}
+            </span>
+          )}
         </p>
       </section>
 
