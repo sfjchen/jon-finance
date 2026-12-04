@@ -1,5 +1,8 @@
 import type { Importer, NormalizedInvestmentTxn } from "./types";
-import { parseCsvRows, findHeaderRow, columnIndex, toIsoDate, toAmount, emptyResult, finalize, pushTxn, pushInv, cleanTicker, round2 } from "./util";
+import {
+  parseCsvRows, findHeaderRow, columnIndex, toIsoDate, toAmount, emptyResult, finalize, pushTxn, pushInv, cleanTicker,
+  round2, stableKey,
+} from "./util";
 
 /**
  * Robinhood "Account activity report": Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount.
@@ -20,7 +23,8 @@ export const robinhood: Importer = {
     const h = rows[0]!;
     const iAct = columnIndex(h, "Activity Date"), iProc = columnIndex(h, "Process Date"), iSet = columnIndex(h, "Settle Date"), iIns = columnIndex(h, "Instrument"),
       iDesc = columnIndex(h, "Description"), iCode = columnIndex(h, "Trans Code"), iQty = columnIndex(h, "Quantity"), iPx = columnIndex(h, "Price"), iAmt = columnIndex(h, "Amount");
-    rows.slice(1).forEach((r, idx) => {
+    const seen = new Map<string, number>();
+    rows.slice(1).forEach((r) => {
       const date = toIsoDate(r[iProc]) ?? toIsoDate(r[iAct]);
       if (!date) return; // disclaimer rows
       const code = (r[iCode] ?? "").trim().toUpperCase();
@@ -30,7 +34,8 @@ export const robinhood: Importer = {
       const desc = (r[iDesc] ?? "").trim();
       const qty = toAmount(r[iQty]);
       const price = toAmount(r[iPx]);
-      const key = `rh:${date}:${code}:${ticker ?? ""}:${amt.toFixed(2)}:${idx}`;
+      const key = stableKey(seen, `rh:${date}:${code}:${ticker ?? ""}:${amt.toFixed(2)}:` +
+        `${Number.isNaN(qty) ? "" : qty}`);
 
       const inv = (type: NormalizedInvestmentTxn["type"], subtype?: string): NormalizedInvestmentTxn => ({
         date, type, subtype: subtype ?? code, name: desc || code, ticker, security_name: desc || null,
@@ -83,7 +88,8 @@ export const fidelityActivity: Importer = {
     const h = rows[hi]!;
     const iRun = columnIndex(h, "Run Date"), iAcct = columnIndex(h, "Account"), iAct = columnIndex(h, "Action"), iSym = columnIndex(h, "Symbol"), iDesc = columnIndex(h, "Description"),
       iQty = columnIndex(h, "Quantity"), iPx = columnIndex(h, "Price"), iComm = columnIndex(h, "Commission"), iFees = columnIndex(h, "Fees"), iAmt = columnIndex(h, "Amount"), iSettle = columnIndex(h, "Settlement Date");
-    rows.slice(hi + 1).forEach((r, idx) => {
+    const seen = new Map<string, number>();
+    rows.slice(hi + 1).forEach((r) => {
       const date = toIsoDate(r[iRun]);
       if (!date) return;
       const action = (r[iAct] ?? "").trim();
@@ -96,7 +102,8 @@ export const fidelityActivity: Importer = {
       const qty = toAmount(r[iQty]);
       const price = toAmount(r[iPx]);
       const fees = round2((Number.isNaN(toAmount(r[iComm])) ? 0 : toAmount(r[iComm])) + (Number.isNaN(toAmount(r[iFees])) ? 0 : toAmount(r[iFees])));
-      const key = `fid:${date}:${A.slice(0, 24)}:${ticker ?? ""}:${amt.toFixed(2)}:${idx}`;
+      const key = stableKey(seen, `fid:${date}:${A.slice(0, 24)}:${ticker ?? ""}:${amt.toFixed(2)}:` +
+        `${Number.isNaN(qty) ? "" : qty}`);
       if (iAcct >= 0 && r[iAcct] && !res.accountHints.mask) {
         const m = r[iAcct]!.match(/(\d{4})\D*$/);
         if (m) res.accountHints.mask = m[1];

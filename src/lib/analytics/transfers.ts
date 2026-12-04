@@ -17,6 +17,8 @@ export interface TransferTxn {
   plaid_pfc_primary: string | null;
   category_source: string;
   transfer_group_id: string | null;
+  /** True for a payment to or from a person (`p2pOf`), which is never both legs of a move between own accounts. */
+  p2p?: boolean;
 }
 
 /**
@@ -24,7 +26,9 @@ export interface TransferTxn {
  * Candidates are rows that look like transfers (Plaid TRANSFER_* / LOAN_PAYMENTS or transfer-ish descriptions),
  * which keeps coincidental equal amounts (2 $20 lunches) from pairing. Rows already in a group and rows the owner
  * sorted (`category_source = 'user'`, which also covers a transfer flag the owner cleared) are never candidates,
- * so the owner's decision is not flipped and an unrelated deposit is not paired with it.
+ * so the owner's decision is not flipped and an unrelated deposit is not paired with it. 2 payments between people
+ * never pair (a $20 Venmo to 1 friend and a $20 Zelle from another are 2 real payments); a cash-out from a wallet
+ * to the bank still does, since its wallet leg is no payment to a person.
  */
 export function pairTransfers(txns: TransferTxn[]): Array<[string, string]> {
   const transferish = (t: TransferTxn) =>
@@ -47,7 +51,7 @@ export function pairTransfers(txns: TransferTxn[]): Array<[string, string]> {
       let best: TransferTxn | null = null, bestGap = Infinity;
       for (const b of group) {
         if (b.id === a.id || used.has(b.id) || b.account_id === a.account_id) continue;
-        if (Math.sign(Number(b.amount)) === Math.sign(Number(a.amount))) continue;
+        if (Math.sign(Number(b.amount)) === Math.sign(Number(a.amount)) || (a.p2p && b.p2p)) continue;
         const gap = Math.abs(day(a.posted_date) - day(b.posted_date));
         if (gap <= WINDOW_DAYS && gap < bestGap) { best = b; bestGap = gap; }
       }

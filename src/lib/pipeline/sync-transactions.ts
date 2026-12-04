@@ -9,6 +9,7 @@ import type {
 import type { AdminClient } from "@/lib/supabase/admin";
 import { normalizeMerchant } from "@/lib/pipeline/normalize";
 import { walletLine } from "@/lib/reimbursements/match";
+import { carryPending } from "@/lib/pipeline/carry";
 import type { Tables, TablesInsert, Json } from "@/types/database";
 
 type Item = Tables<"plaid_items">;
@@ -61,9 +62,10 @@ function toTxnRow(t: PlaidTransaction, accountId: string, wallet: boolean): Tabl
  * the loop keeps the cursor it started from: when Plaid reports TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION, the
  * whole loop restarts from that cursor (at most 3 times). Pages are only collected in memory while paging, since a
  * row written from an abandoned pass (a pending charge that posts meanwhile) may never be named as removed by the
- * restarted pass. When `has_more` is false the rows are upserted on `(account_id, source_id)`, the removals deleted
- * and only then the cursor saved. A run cut off by the 300-second limit before that saves nothing and the next run
- * pulls the same changes again; 2 years of history is a few thousand rows, small enough to hold.
+ * restarted pass. When `has_more` is false the rows are upserted on `(account_id, source_id)`, the owner's decisions
+ * on a pending row move to the posted row that replaced it, the removals are deleted and only then the cursor saved.
+ * A run cut off by the 300-second limit before that saves nothing and the next run pulls the same changes again;
+ * 2 years of history is a few thousand rows, small enough to hold.
  */
 export async function syncTransactions(
   db: AdminClient, item: Item, accountMap: Map<string, string>, plaid: SyncClient, addAccounts: AddAccounts,
@@ -115,6 +117,11 @@ export async function syncTransactions(
         { onConflict: "account_id,source_id" });
       if (error) throw error;
     }
+    // A pending charge that posted comes back as a removal plus a posted row naming it: the owner's decisions on
+    // the pending row move to the posted row before the pending row is deleted.
+    const posted = new Map(rows.filter((t) => t.pending_transaction_id && gone.has(t.pending_transaction_id))
+      .map((t) => [t.pending_transaction_id!, t.transaction_id]));
+    for (const e of await carryPending(db, posted)) console.error("[sync] decision on a pending row did not move", e);
     // Chunks of 100 ids keep the delete's URL short.
     const ids = [...gone];
     for (let i = 0; i < ids.length; i += 100) {

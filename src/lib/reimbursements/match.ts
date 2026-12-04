@@ -304,14 +304,16 @@ export interface ExistingLink {
 
 /** The reason on a link made by hand (the page's manual link, the MCP `link_repayment` tool). */
 export const HAND = "linked by hand";
+/** Marks a link a model confirmed or rejected in chat without the owner's word: still `auto`, never rebuilt. */
+export const CHAT = "decided in chat";
 
 /**
  * Returns true when a link is the matcher's own work, which each run may replace or delete: automatic, not
- * rejected, and not made by hand (a hand link from chat stays `auto` until the owner decides it, yet no rerun
- * of the matcher would propose it again).
+ * rejected, not made by hand and not decided in chat (such a link stays `auto` until the owner decides it, yet
+ * the matcher must not rebuild or drop it).
  */
 export function engineLink(l: ExistingLink): boolean {
-  return l.source === "auto" && l.status !== "rejected" && !l.reasons?.includes(HAND);
+  return l.source === "auto" && l.status !== "rejected" && !l.reasons?.includes(HAND) && !l.reasons?.includes(CHAT);
 }
 
 /** Counts the owner's confirmed and rejected links per kind of evidence. */

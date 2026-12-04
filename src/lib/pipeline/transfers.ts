@@ -7,6 +7,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import type { AdminClient } from "@/lib/supabase/admin";
 import { pairTransfers } from "@/lib/analytics/transfers";
+import { pageAll } from "@/lib/load";
+import { p2pOf } from "@/lib/reimbursements/p2p";
 
 /**
  * The state of a row whose transfer mark the owner removed. `category_source = 'user'` is what pairing skips, so the
@@ -23,16 +25,22 @@ export const CLEARED = {
  * written. Returns the number of pairs written.
  */
 export async function detectTransfers(db: AdminClient, sinceDate: string): Promise<{ paired: number }> {
-  const { data: txns, error } = await db
-    .from("transactions")
-    .select(`id, account_id, posted_date, amount, raw_description, merchant_norm, plaid_pfc_primary,
-        category_source, transfer_group_id, is_transfer, needs_review`)
-    .gte("posted_date", sinceDate)
-    .is("superseded_by", null)
-    .eq("pending", false)
-    .order("posted_date", { ascending: true });
+  // A first link or a backfill brings years of rows, past the 1,000 a request returns, so every page is read.
+  const [rows, { data: accts, error }] = await Promise.all([
+    pageAll((from, to) => db.from("transactions")
+      .select(`id, account_id, posted_date, amount, raw_description, merchant_raw, merchant_norm, plaid_pfc_primary,
+          category_source, transfer_group_id, is_transfer, needs_review, raw`)
+      .gte("posted_date", sinceDate)
+      .is("superseded_by", null)
+      .eq("pending", false)
+      .order("posted_date", { ascending: true }).order("id", { ascending: true }).range(from, to)),
+    db.from("accounts").select("id, kind, institution_name"),
+  ]);
   if (error) throw error;
-  if (!txns) return { paired: 0 };
+  const acct = new Map((accts ?? []).map((a) => [a.id, a]));
+  const txns = rows.map((t) => ({ ...t, p2p: !!p2pOf({ ...t,
+    institution: acct.get(t.account_id)?.institution_name ?? "", account_kind: acct.get(t.account_id)?.kind ?? "other",
+  }) }));
 
   const byId = new Map(txns.map((t) => [t.id, t]));
   let paired = 0;

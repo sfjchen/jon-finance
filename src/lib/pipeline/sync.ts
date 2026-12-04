@@ -165,8 +165,15 @@ async function syncInvestments(db: AdminClient, item: Item, accountMap: Map<stri
     if (error) throw error;
   }
 
-  // Investment transactions: pull 24 months on first sync, 30 days after.
-  const start = item.last_synced_at ? daysAgo(30) : daysAgo(730);
+  // Investment transactions: 24 months for an account with none stored yet (a failed first pull, PRODUCT_NOT_READY
+  // right after Link, or an account added later), else from 30 days before the oldest of the accounts' newest
+  // stored rows, so a month-long outage leaves no gap either. The accounts are those holding positions today.
+  const newest = await Promise.all([...new Set(rows.map((r) => r.account_id))].map(async (id) =>
+    (await db.from("investment_transactions").select("date").eq("account_id", id).eq("source", "plaid")
+      .order("date", { ascending: false }).limit(1).maybeSingle()).data?.date ?? null));
+  const back = newest.length && newest.every((d) => d) ?
+    Math.max(...newest.map((d) => Math.round((Date.parse(today) - Date.parse(d!)) / 86_400_000))) + 30 : 730;
+  const start = daysAgo(Math.min(back, 730));
   try {
     let offset = 0;
     const count = 500;
@@ -206,8 +213,11 @@ async function syncInvestments(db: AdminClient, item: Item, accountMap: Map<stri
       offset += data.investment_transactions.length;
       if (data.investment_transactions.length === 0) break;
     }
-  } catch {
-    // Non-fatal.
+  } catch (e) {
+    // Non-fatal: holdings are stored, and the next sync pulls again from the newest stored transaction.
+    console.error("[sync] investment transactions", item.institution_name,
+      (e as { response?: { data?: { error_code?: string } } }).response?.data?.error_code ??
+        (e instanceof Error ? e.message : e));
   }
   return rows.length;
 }

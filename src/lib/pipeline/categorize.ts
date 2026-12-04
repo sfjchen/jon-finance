@@ -11,6 +11,7 @@ import {
 import { buildContext, refile, type Tally } from "@/lib/reimbursements/context";
 import { loadMatchTxns } from "@/lib/pipeline/reimbursements";
 import { isoDate } from "@/lib/format";
+import { pageAll } from "@/lib/load";
 import type { Tables } from "@/types/database";
 
 type Txn = Pick<
@@ -72,20 +73,25 @@ const PERSON_LINE = /\b(apple cash|cash ?app|square cash|venmo|paypal|zelle)\b.*
 export async function categorizePending(
   db: AdminClient, opts: { force?: boolean; p2pOnly?: boolean; learning?: Learning } = {},
 ) {
-  const query = db
-    .from("transactions")
-    .select("id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id, category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw, category_confidence, posted_date, authorized_date, pending")
-    .is("superseded_by", null)
-    .order("posted_date", { ascending: false })
-    .limit(2000);
-  // Force mode re-evaluates everything except explicit user edits.
-  const { data: txns, error } = opts.force ? await query.neq("category_source", "user") : await query.eq("category_source", "none");
-  if (error) throw error;
-  if (!txns || txns.length === 0) return { categorized: 0, llm: 0, review: 0 };
+  // Every page is read: a first link or a backfill leaves thousands of rows uncategorized, past the 1,000 a request
+  // returns. Force mode re-evaluates everything except explicit user edits.
+  const txns = await pageAll((from, to) => {
+    const q = db
+      .from("transactions")
+      .select(`id, account_id, amount, raw_description, merchant_raw, merchant_norm, merchant_id, category_id,
+        category_source, plaid_pfc_primary, plaid_pfc_detailed, plaid_pfc_confidence, is_transfer, needs_review, raw,
+        category_confidence, posted_date, authorized_date, pending`)
+      .is("superseded_by", null);
+    return (opts.force ? q.neq("category_source", "user") : q.eq("category_source", "none"))
+      .order("posted_date", { ascending: false }).order("id", { ascending: true }).range(from, to);
+  });
+  if (txns.length === 0) return { categorized: 0, llm: 0, review: 0 };
 
   const [{ data: rules }, { data: merchants }] = await Promise.all([
     db.from("category_rules").select("*").eq("enabled", true).order("priority", { ascending: true }),
-    db.from("merchants").select("id, normalized_name, display_name, category_id, source, confidence, locked"),
+    pageAll((from, to) => db.from("merchants")
+      .select("id, normalized_name, display_name, category_id, source, confidence, locked").order("id").range(from, to))
+      .then((data) => ({ data })),
   ]);
   const merchantByNorm = new Map<string, Merchant>((merchants ?? []).map((m) => [m.normalized_name, m]));
 
@@ -216,20 +222,21 @@ export async function categorizePending(
       const confidence = r ? r.confidence : fallbackCat ? 0.5 : 0;
       const source: Txn["category_source"] = r ? "llm" : fallbackCat ? "plaid" : "none";
 
-      // Upsert merchant cache so this merchant never hits the LLM again.
+      // Upsert merchant cache so this merchant never hits the LLM again. Without an LLM answer (an error, no key)
+      // the rows take Plaid's guess for review but nothing is cached, so the merchant is asked again next time.
       const existing = merchantByNorm.get(norm);
       let merchantId = existing?.id ?? null;
-      if (!existing || !existing.locked) {
+      if (r && (!existing || !existing.locked)) {
         const { data: mrow } = await db
           .from("merchants")
           .upsert(
             {
               normalized_name: norm,
-              display_name: r?.display_name ?? existing?.display_name ?? displayNameFromNorm(norm),
+              display_name: r.display_name ?? existing?.display_name ?? displayNameFromNorm(norm),
               category_id: category,
               source,
               confidence,
-              reason: r?.reason ?? null,
+              reason: r.reason ?? null,
               txn_count: ts.length,
             },
             { onConflict: "normalized_name" },

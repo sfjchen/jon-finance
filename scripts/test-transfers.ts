@@ -55,6 +55,14 @@ assert.deepEqual(pairTransfers([grouped, deposit]), []);
 const far = row("sav", "2026-11-06", 500, "TRANSFER"), near = row("sav", "2026-11-02", 500, "TRANSFER");
 assert.deepEqual(pairTransfers([out, far, near]), [[out.id, near.id]]);
 
+// 2 payments between people never pair; a wallet cash-out pairs with its bank deposit.
+const toFriend = row("venmo", "2026-11-12", -20, "VENMO PAYMENT", { p2p: true });
+const fromOther = row("chk", "2026-11-12", 20, "ZELLE FROM JOHN ROE", { p2p: true });
+assert.deepEqual(pairTransfers([toFriend, fromOther]), [], "a payment to 1 friend and from another are not a move");
+const cashOut = row("venmo", "2026-11-13", -60, "TRANSFER TO BANK");
+const landed = row("chk", "2026-11-14", 60, "VENMO CASHOUT");
+assert.deepEqual(pairTransfers([cashOut, landed]), [[cashOut.id, landed.id]]);
+
 type Db = Parameters<typeof detectTransfers>[0];
 type Row = Record<string, unknown>;
 
@@ -68,7 +76,7 @@ function fakeDb(rows: Row[], race?: () => void): Db {
       const preds: Array<(r: Row) => boolean> = [];
       let patch: Row | null = null, single = false;
       const q: Record<string, unknown> = {
-        select: () => q, order: () => q,
+        select: () => q, order: () => q, range: () => q,
         update: (p: Row) => { patch = p; return q; },
         maybeSingle: () => { single = true; return q; },
         eq: (k: string, v: unknown) => { preds.push((r) => r[k] === v); return q; },
@@ -107,6 +115,11 @@ async function main(): Promise<void> {
   assert.deepEqual(res, { paired: 0 });
   assert.deepEqual(raced.map((r) => [r.is_transfer, r.transfer_group_id, r.category_source, r.needs_review]),
     [[false, null, "none", true], [false, null, "user", true]], "no half-written pair");
+
+  // The stage flags Zelle lines as payments between people, so 2 of them stay apart.
+  const zelles = [row("chk", "2026-11-20", -35, "ZELLE TO JANE DOE ON 11/20 REF # A1"),
+    row("sav", "2026-11-20", 35, "ZELLE FROM JOHN ROE ON 11/20 REF # B2")].map(stored);
+  assert.deepEqual(await detectTransfers(fakeDb(zelles), "2026-11-01"), { paired: 0 });
 
   // The owner unmarks 1 leg: both clear, become the owner's, and the next sync leaves them apart.
   assert.deepEqual(new Set(await clearTransfer(fakeDb(pair), String(pair[0]!.id))), new Set([out.id, into.id]));

@@ -165,6 +165,20 @@ begin
     where pattern in ('^STANFORD UNIV\w* SU DIRECT', '^ASSOCIATED STUDE') and amount_min is distinct from 0), 'student deposit rules match inflows only';
 end $$;
 
+-- The browser cannot delete ledger rows or truncate any table; the tables the pages remove rows from keep DELETE.
+do $$
+begin
+  assert not has_table_privilege('authenticated', 'transactions', 'delete'), 'browser can delete transactions';
+  assert not has_table_privilege('authenticated', 'accounts', 'delete'), 'browser can delete accounts';
+  assert not exists (select 1 from pg_policies where schemaname = 'public' and cmd = 'DELETE'
+    and tablename in ('transactions', 'accounts', 'merchants', 'cards', 'securities', 'user_settings', 'categories')),
+    'a delete policy is left on a ledger table';
+  assert not has_table_privilege('authenticated', 'reimbursement_links', 'truncate'), 'browser can truncate';
+  assert has_table_privilege('authenticated', 'category_rules', 'delete'), 'the family switch loses its delete';
+  assert has_table_privilege('authenticated', 'reimbursement_links', 'delete'), 'unlinking loses its delete';
+  assert has_table_privilege('service_role', 'transactions', 'delete'), 'the sync loses removals';
+end $$;
+
 -- Owner policies evaluate is_owner() once per statement: none is left calling it bare per row.
 do $$
 begin
@@ -174,4 +188,4 @@ begin
     and (qual = 'is_owner()' or with_check = 'is_owner()')), 'no bare is_owner() policy';
 end $$;
 SQL
-echo "migrations apply cleanly and the reimbursement views, stock notes and RLS checks pass"
+echo "migrations apply cleanly and the reimbursement views, stock notes, RLS and grant checks pass"

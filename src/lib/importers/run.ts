@@ -10,6 +10,8 @@ import { detectTransfers } from "@/lib/pipeline/transfers";
 import { pageAll } from "@/lib/load";
 import { detectReimbursements } from "@/lib/pipeline/reimbursements";
 import { matchOverlap } from "@/lib/pipeline/overlap";
+import { moveLinks } from "@/lib/pipeline/carry";
+import { withPipelineLock } from "@/lib/pipeline/sync";
 
 export interface ImportRequest {
   filename: string;
@@ -168,10 +170,20 @@ export async function runImport(db: AdminClient, req: ImportRequest): Promise<Im
   if (parsed.transactions.length) {
     result.superseded = await reconcileOverlap(db, accountId, result.warnings);
     const since = parsed.dateRange?.from ?? new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
-    result.transfers = (await detectTransfers(db, since)).paired;
-    result.categorized = (await categorizePending(db)).categorized;
-    const rb = await detectReimbursements(db, since);
-    result.reimbursements = rb.suggested + rb.confirmed;
+    // The shared stages read every account, so an import takes turns with syncs and the Scan button.
+    const ran = await withPipelineLock(db, async () => {
+      result.transfers = (await detectTransfers(db, since)).paired;
+      result.categorized = (await categorizePending(db)).categorized;
+      const rb = await detectReimbursements(db, since);
+      result.reimbursements = rb.suggested + rb.confirmed;
+      return true;
+    });
+    if (!ran) {
+      // Not recording the import lets the same file run again: its rows are kept and only these stages rerun.
+      result.warnings.push("A sync held the pipeline, so transfers, categories and repayments were skipped. " +
+        "Upload the same file again to finish.");
+      return result;
+    }
   }
 
   await db.from("csv_imports").insert({
@@ -206,17 +218,20 @@ async function ensureSecurities(db: AdminClient, items: Array<{ ticker: string; 
 }
 
 /**
- * When an account has both Plaid and CSV rows, marks CSV rows that match a Plaid row (same amount,
- * posted within 3 days) as superseded so analytics count each transaction once. Runs on import and
- * after every sync. Reimbursement links and shared-expense settings on a superseded row move to the
- * Plaid row; a move that fails is reported in `warnings`, because the link stops counting until relinked.
+ * When an account has both Plaid and CSV rows, marks CSV rows that match a Plaid row (same amount, posted within
+ * 3 days, a shared description word; see `matchOverlap`) as superseded so analytics count
+ * each transaction once. Runs on import and after every sync. Reimbursement links and shared-expense settings on a
+ * superseded row move to the Plaid row (`moveLinks`); a move that fails is reported in `warnings`, because the link
+ * stops counting until relinked.
  */
 export async function reconcileOverlap(db: AdminClient, accountId: string, warnings: string[]): Promise<number> {
   const rows = await pageAll((from, to) => db.from("transactions")
-    .select("id, source, posted_date, amount, superseded_by")
+    .select(`id, source, posted_date, amount, superseded_by, merchant_norm, raw_description,
+      od:raw->>original_description`)
     .eq("account_id", accountId).eq("pending", false).in("source", ["plaid", "csv"])
     .order("posted_date", { ascending: true }).order("id", { ascending: true }).range(from, to));
-  const shape = (r: (typeof rows)[number]) => ({ id: r.id, posted_date: String(r.posted_date), amount: Number(r.amount) });
+  const shape = (r: (typeof rows)[number]) => ({ id: r.id, posted_date: String(r.posted_date), amount: Number(r.amount),
+    desc: `${r.merchant_norm} ${r.raw_description} ${r.od ?? ""}` });
   const plaid = rows.filter((r) => r.source === "plaid").map(shape);
   const csv = rows.filter((r) => r.source === "csv");
   if (!plaid.length || !csv.length) return 0;
@@ -229,26 +244,8 @@ export async function reconcileOverlap(db: AdminClient, accountId: string, warni
     ));
     for (const { error } of res) if (error) throw error;
   }
-  // Few rows carry reimbursement data, so look those up once instead of issuing updates per pair.
-  const target = new Map(pairs);
-  for (let i = 0; i < pairs.length; i += 100) {
-    const ids = pairs.slice(i, i + 100).map(([c]) => c);
-    const [exp, rep, shared] = await Promise.all([
-      db.from("reimbursement_links").select("id, expense_id").in("expense_id", ids),
-      db.from("reimbursement_links").select("id, repayment_id").in("repayment_id", ids),
-      db.from("shared_expenses").select("transaction_id").in("transaction_id", ids),
-    ]);
-    const moves = [
-      ...(exp.data ?? []).map((l) => db.from("reimbursement_links")
-        .update({ expense_id: target.get(l.expense_id)! }).eq("id", l.id)),
-      ...(rep.data ?? []).map((l) => db.from("reimbursement_links")
-        .update({ repayment_id: target.get(l.repayment_id)! }).eq("id", l.id)),
-      ...(shared.data ?? []).map((x) => db.from("shared_expenses")
-        .update({ transaction_id: target.get(x.transaction_id)! }).eq("transaction_id", x.transaction_id)),
-    ];
-    for (const { error } of await Promise.all(moves)) {
-      if (error) warnings.push(`Reimbursement data on a superseded row did not move: ${error.message}`);
-    }
+  for (const e of await moveLinks(db, new Map(pairs))) {
+    warnings.push(`Reimbursement data on a superseded row did not move: ${e}`);
   }
   return pairs.length;
 }

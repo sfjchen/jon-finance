@@ -166,4 +166,23 @@ for (const c of cases) {
     process.stdout.write(`FAIL ${c.id}: ${e instanceof Error ? e.message : String(e)}\n`);
   }
 }
+// An export of a longer range puts the same trades on other lines: each keeps its id, and 2 identical fills on 1
+// day keep 2 ids.
+{
+  const head = "Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount";
+  const buy = "9/26/2026,9/26/2026,9/29/2026,VTI,Vanguard Total Stock Market ETF,Buy,1,$285.10,($285.10)";
+  const dep = "9/15/2026,9/15/2026,9/15/2026,,ACH Deposit,ACH,,,$600.00";
+  const later = "10/02/2026,10/02/2026,10/03/2026,AAPL,Apple,Buy,1,$250.00,($250.00)";
+  const ids = (lines: string[]) => importerById("robinhood")!.parse([head, ...lines].join("\n"))
+    .investmentTransactions.map((t) => t.source_id);
+  const a = ids([buy, buy, dep]), b = ids([later, buy, buy, dep]);
+  try {
+    assert.equal(new Set(a).size, 3, "identical fills on 1 day keep separate ids");
+    assert.deepEqual(b.slice(1), a, "an overlapping export gives the same trades the same ids");
+    process.stdout.write("ok   stable source ids across overlapping exports\n");
+  } catch (e) {
+    failed += 1;
+    process.stdout.write(`FAIL stable ids: ${e instanceof Error ? e.message : String(e)}\n`);
+  }
+}
 if (failed) process.exit(1);

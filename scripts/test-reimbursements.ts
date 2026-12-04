@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { importerById } from "../src/lib/importers";
 import { normalizeMerchant } from "../src/lib/pipeline/normalize";
 import {
-  engineLink, guessP2P, HAND, learnP2P, matchReimbursements, memoCategory, p2pOf, personKey, splitOf, walletLine,
+  CHAT, engineLink, guessP2P, HAND, learnP2P, matchReimbursements, memoCategory, p2pOf, personKey, splitOf, walletLine,
   type MatchTxn,
 } from "../src/lib/reimbursements/match";
 import { summarize, type LinkRow } from "../src/lib/reimbursements/summary";
@@ -270,5 +270,7 @@ assert.ok((after("rejected")?.score ?? 0) < before.score, "a rejected pair lower
 const lk = { expense_id: "e", repayment_id: "r", amount: 5 };
 assert.equal(engineLink({ ...lk, status: "confirmed", source: "auto", reasons: ["memo names merchant"] }), true);
 assert.equal(engineLink({ ...lk, status: "confirmed", source: "auto", reasons: [HAND] }), false);
+assert.equal(engineLink({ ...lk, status: "confirmed", source: "auto", reasons: ["memo names merchant", CHAT] }), false,
+  "a link a model confirmed in chat is not rebuilt by the next run");
 assert.equal(engineLink({ ...lk, status: "rejected", source: "auto", reasons: [] }), false);
 assert.equal(engineLink({ ...lk, status: "confirmed", source: "user", reasons: [] }), false);

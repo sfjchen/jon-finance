@@ -18,8 +18,9 @@ import { addDays } from "../src/lib/analytics/recurring";
 import type { Closes, Note } from "../src/lib/analytics/stock";
 import { categoryById, primaryOf } from "../src/lib/categories";
 import type { LinkRow } from "../src/lib/reimbursements/summary";
+import { CHAT } from "../src/lib/reimbursements/match";
 import { buildServer } from "../mcp/app";
-import { supabaseStore, type AccountRow, type Store, type TxnRow } from "../mcp/store";
+import { EXPECT_KEYS, supabaseStore, type AccountRow, type Store, type TxnRow } from "../mcp/store";
 
 const TODAY = "2026-11-30";
 const dir = mkdtempSync(join(tmpdir(), "jf-mcp-"));
@@ -77,6 +78,8 @@ const links: LinkRow[] = [
 const groups = new Map<string, string>();
 const aliases = new Map<string, string>();
 const writes: string[] = [];
+/** Runs once inside the next `updateTxn`, before it checks the row: an edit made on the page meanwhile. */
+let race: (() => void) | undefined;
 
 /** Derives the `v_ledger` row of a live transaction, as the view does (no transfers, net after confirmed links). */
 function ledgerRow(t: TxnRow): LedgerRow {
@@ -133,9 +136,18 @@ const store: Store = {
     is_cash_equivalent: false,
   }],
   investmentTxns: async () => [],
-  updateTxn: async (id, patch) => {
+  updateTxn: async (id, patch, expect) => {
+    const t = txns.find((x) => x.id === id)!;
+    race?.(); race = undefined;
+    // The real store filters on these 3 columns alone; any other key would reach PostgREST as a bad filter.
+    const extra = Object.keys(expect).filter((k) => !(EXPECT_KEYS as readonly string[]).includes(k));
+    assert.deepEqual(extra, [], "updateTxn gets only the columns it checks");
+    if (EXPECT_KEYS.some((k) => expect[k] !== undefined && t[k] !== expect[k])) {
+      return false;
+    }
     writes.push(`txn ${id}`);
-    Object.assign(txns.find((t) => t.id === id)!, patch);
+    Object.assign(t, patch);
+    return true;
   },
   clearTransfer: async (id) => {
     writes.push(`clear ${id}`);
@@ -326,6 +338,13 @@ async function main(): Promise<void> {
   });
   assert.equal(forced.changed, 1);
 
+  // The owner files the row on the page between the tool's read and its write: the owner's choice stands.
+  race = () => { TX.rent.category_source = "user"; };
+  const raced = await call("set_category", { ...one, items: [{ ...one.items[0]!, category_id: "GENERAL_SERVICES" }] });
+  assert.equal((raced.results as Array<{ status: string }>)[0]!.status, "skipped");
+  assert.equal(TX.rent.category_id, "RENT_AND_UTILITIES_RENT");
+  TX.rent.category_source = "llm";
+
   const move = { id: TX.ref.id, is_transfer: true, reason: "own account" };
   assert.equal((await call("mark_transfer", { ...move, dry_run: true })).changed, 1);
   assert.equal(TX.ref.is_transfer, false);
@@ -346,7 +365,7 @@ async function main(): Promise<void> {
   assert.equal(rev.changed, 1);
   assert.equal(links[0]!.status, "confirmed");
   assert.equal(links[0]!.source, "auto");
-  assert.deepEqual(links[0]!.reasons, ["memo names merchant"]);
+  assert.deepEqual(links[0]!.reasons, ["memo names merchant", CHAT], "the matcher's evidence plus the chat mark");
   assert.equal((await call("review_link", { ...confirm, reason: "again" })).changed, 0);
   const userLink = await call("review_link", {
     link_id: links[1]!.id, decision: "confirm", owner_decided: false, reason: "looks right",

@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import type { AccountBase, Transaction, TransactionsSyncRequest, TransactionsSyncResponse } from "plaid";
 import { syncTransactions, type SyncClient } from "../src/lib/pipeline/sync-transactions";
+import { planPendingCarry } from "../src/lib/pipeline/carry";
 import type { AdminClient } from "../src/lib/supabase/admin";
 import type { Tables } from "../src/types/database";
 
@@ -51,17 +52,34 @@ function scripted(script: (Page | string)[]) {
   return { client, cursors };
 }
 
-/** Returns a fake DB that records upserts, deletes and updates in call order and answers each with no error. */
-function fakeDb() {
+/**
+ * Returns a fake DB that records upserts, deletes and updates in call order and answers each with no error. A select
+ * answers with the rows of `tables[table]` whose filtered column holds one of the values asked for. With `tight`, a
+ * link update that keeps the link confirmed fails, as the allocation trigger does when the posted row is smaller.
+ */
+function fakeDb(tables: Record<string, Array<Record<string, unknown>>> = {}, tight = false) {
   const ops: Op[] = [];
   const done = Promise.resolve({ error: null });
   const db = {
     from: (table: string) => ({
+      select: () => {
+        let hit = tables[table] ?? [];
+        const q = {
+          in: (c: string, vs: unknown[]) => { hit = hit.filter((r) => vs.includes(r[c])); return q; },
+          eq: () => q,
+          then: (f: (v: unknown) => void) => f({ data: hit, error: null }),
+        };
+        return q;
+      },
       upsert: (rows: unknown) => (ops.push({ table, op: "upsert", rows }), done),
       delete: () => ({
         in: (_c: string, ids: string[]) => ({ eq: () => (ops.push({ table, op: "delete", ids }), done) }),
       }),
-      update: (patch: Record<string, unknown>) => ({ eq: () => (ops.push({ table, op: "update", patch }), done) }),
+      update: (patch: Record<string, unknown>) => ({ eq: () => {
+        ops.push({ table, op: "update", patch });
+        return tight && table === "reimbursement_links" && !patch.status ?
+          Promise.resolve({ error: { message: "links exceed the expense" } }) : done;
+      } }),
     }),
   };
   return { db: db as unknown as AdminClient, ops };
@@ -136,6 +154,48 @@ async function main() {
       (e: { response?: { data?: { error_code?: string } } }) => e.response?.data?.error_code === "ITEM_LOGIN_REQUIRED");
     assert.equal(cursors.length, 2);
     assert.deepEqual(ops, []);
+  }
+  // A pending charge posts: Plaid removes the pending row and adds the posted row naming it. The owner's category,
+  // note and repayment link on the pending row move to the posted row before the pending row is deleted.
+  {
+    const pend = { id: "u-pend", source_id: "p1", category_id: "FOOD_AND_DRINK_GROCERIES", category_source: "user",
+      category_confidence: 1, is_excluded: false, is_transfer: false, needs_review: false,
+      notes: "split with roommates" };
+    const post = { id: "u-post", source_id: "t1", category_id: null, category_source: "none",
+      category_confidence: null, is_excluded: false, is_transfer: false, needs_review: true, notes: null };
+    const plan = planPendingCarry([pend, post], new Map([["p1", "t1"]]));
+    assert.deepEqual([...plan.target], [["u-pend", "u-post"]]);
+    assert.deepEqual(plan.patches, [{ id: "u-post", patch: { category_id: "FOOD_AND_DRINK_GROCERIES",
+      category_source: "user", category_confidence: 1, needs_review: false, is_transfer: false,
+      notes: "split with roommates" } }]);
+    const cleared = { ...pend, needs_review: true, notes: null };
+    assert.equal(planPendingCarry([cleared, post], new Map([["p1", "t1"]])).patches[0]!.patch.needs_review, true,
+      "a cleared transfer still waits for review once posted");
+    const marked = { ...pend, category_source: "transfer", is_transfer: true, notes: null };
+    assert.deepEqual(planPendingCarry([marked, post], new Map([["p1", "t1"]])).patches[0]!.patch,
+      { is_transfer: true, category_source: "transfer", needs_review: false }, "a transfer mark set by hand carries");
+    assert.deepEqual(planPendingCarry([pend, { ...post, category_source: "user" }], new Map([["p1", "t1"]])).patches,
+      [{ id: "u-post", patch: { notes: "split with roommates" } }], "a posted row the owner filed keeps its category");
+
+    const { client } = scripted([{ added: [{ ...txn("t1"), pending_transaction_id: "p1" } as Transaction],
+      removed: [{ transaction_id: "p1", account_id: "pa-1" }], next: "c1", more: false }]);
+    const { db, ops } = fakeDb({ transactions: [pend, post],
+      reimbursement_links: [{ id: "l1", expense_id: "u-pend", repayment_id: "u-pay" }] });
+    await syncTransactions(db, item, new Map([["pa-1", "acct-1"]]), client, async () => new Map());
+    const order = ops.map((o) => `${o.table} ${o.op}`);
+    assert.deepEqual(order, ["transactions upsert", "transactions update", "reimbursement_links update",
+      "transactions delete", "plaid_items update"], "decisions move before the pending row is deleted");
+    assert.equal(ops[1]!.patch?.category_source, "user");
+    assert.deepEqual(ops[2]!.patch, { expense_id: "u-post" });
+
+    // The charge posted for less than the confirmed repayment: the link moves as a suggestion, not lost.
+    const tight = fakeDb({ transactions: [pend, post],
+      reimbursement_links: [{ id: "l1", expense_id: "u-pend", repayment_id: "u-pay" }] }, true);
+    const { client: c2 } = scripted([{ added: [{ ...txn("t1"), pending_transaction_id: "p1" } as Transaction],
+      removed: [{ transaction_id: "p1", account_id: "pa-1" }], next: "c1", more: false }]);
+    await syncTransactions(tight.db, item, new Map([["pa-1", "acct-1"]]), c2, async () => new Map());
+    assert.deepEqual(tight.ops.filter((o) => o.table === "reimbursement_links").map((o) => o.patch),
+      [{ expense_id: "u-post" }, { expense_id: "u-post", status: "suggested" }]);
   }
   console.log("sync-restart: all checks passed");
 }

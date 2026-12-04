@@ -25,13 +25,13 @@ Read (same pure functions and windows as the pages, so numbers match them):
 | `review_queue` | `payments` (uncategorized or flagged) or `links` (suggested and unlinked repayments) |
 | `categories` | Valid category ids |
 
-Write (review data only, idempotent, each takes a `reason`, returns before and after, logs to `~/dev/logs/personal-finance-mcp.log`):
+Write (review data only, idempotent, each takes a `reason`, returns before and after, logs to `~/dev/logs/personal-finance-mcp.log`; a category or transfer write applies only while the row still has the values the tool read, so an edit on the page in between wins):
 
 | Tool | Changes |
 |---|---|
 | `set_category` | 1-50 rows, `category_source = 'llm'` (`'user'` with `owner_decided`, which a forced recategorize keeps); skips my own (`user`) rows and transfers unless `force`; batches preview by default |
 | `mark_transfer` | `is_transfer` on 1 row; clearing an existing transfer needs `force` and sends the row back to review |
-| `review_link` | Confirms or rejects a link; `source = 'user'` only with `owner_decided`, else `auto`; `reasons` stay the matcher's evidence |
+| `review_link` | Confirms or rejects a link; `source = 'user'` only with `owner_decided`, else `auto` plus a `decided in chat` reason, which the matcher never rebuilds; the other `reasons` stay the matcher's evidence |
 | `link_repayment` | Confirmed link with an amount, capped at what is left on both rows |
 | `rename_person` | Names or merges a counterparty (`person_aliases`) |
 | `save_note` | Writes a stock note (thesis, journal or portfolio context; replaces same ticker and title) |

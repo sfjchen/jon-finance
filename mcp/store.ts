@@ -81,7 +81,13 @@ export interface TxnPatch {
 export interface LinkPatch {
   status: LinkRow["status"];
   source: LinkRow["source"];
+  reasons?: string[];
 }
+
+/** The values a write tool read and decided on; the write applies only while the row still has them. */
+export type TxnExpect = Pick<TxnPatch, "category_source" | "needs_review" | "is_transfer">;
+/** The columns `updateTxn` checks; a caller may pass a whole row, and only these become filters. */
+export const EXPECT_KEYS = ["category_source", "needs_review", "is_transfer"] as const;
 
 export interface NewLink {
   expense_id: string;
@@ -119,7 +125,11 @@ export interface Store {
   securities(): Promise<SecIn[]>;
   /** The `n` newest investment transactions of the accounts. */
   investmentTxns(accountIds: string[], n: number): Promise<InvTxn[]>;
-  updateTxn(id: string, patch: TxnPatch): Promise<void>;
+  /**
+   * Writes `patch` to row `id` only while it still has the `expect` values, so an edit on the page between the
+   * tool's read and its write wins. Returns false when the row changed meanwhile.
+   */
+  updateTxn(id: string, patch: TxnPatch, expect: TxnExpect): Promise<boolean>;
   /** Clears the transfer mark from a row and the other leg of its pair (`clearTransfer`); returns the ids cleared. */
   clearTransfer(id: string): Promise<string[]>;
   updateLink(id: string, patch: LinkPatch): Promise<void>;
@@ -224,8 +234,10 @@ export function supabaseStore(db: Db): Store {
       .select("account_id, date, type, name, quantity, price, amount, security_id")
       .in("account_id", accountIds).order("date", { ascending: false }).order("id").limit(n))
       .map((x) => ({ ...x, quantity: num(x.quantity), price: num(x.price), amount: num(x.amount) })),
-    updateTxn: async (id, patch) => {
-      ok(await db.from("transactions").update(patch).eq("id", id));
+    updateTxn: async (id, patch, expect) => {
+      let q = db.from("transactions").update(patch).eq("id", id);
+      for (const k of EXPECT_KEYS) if (expect[k] !== undefined) q = q.eq(k, expect[k]!);
+      return (ok(await q.select("id")) as unknown[]).length > 0;
     },
     clearTransfer: (id) => clearTransfer(db, id),
     updateLink: async (id, patch) => {

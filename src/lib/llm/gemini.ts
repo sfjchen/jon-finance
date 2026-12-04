@@ -123,12 +123,14 @@ export async function classifyMerchants(db: AdminClient, items: MerchantToClassi
   const json = await geminiPost(apiKey, body);
 
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "[]";
-  let parsed: MerchantClassification[] = [];
+  // An answer that does not parse is an error, not an empty answer: caching it would keep this batch from Gemini.
+  let parsed: MerchantClassification[];
   try {
     parsed = JSON.parse(text) as MerchantClassification[];
   } catch {
-    parsed = [];
+    throw new Error("Gemini returned text that is not JSON");
   }
+  if (!Array.isArray(parsed)) throw new Error("Gemini returned JSON that is not a list");
   const allowed = new Set(choices);
   const clean = parsed
     .filter((p) => p && typeof p.merchant_norm === "string" && allowed.has(p.category))

@@ -12,9 +12,9 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { categoryById } from "@/lib/categories";
 import { CLEARED } from "@/lib/pipeline/transfers";
-import { personKey } from "@/lib/reimbursements/match";
+import { CHAT, personKey } from "@/lib/reimbursements/match";
 import { guarded, reply, type Ctx } from "./shared";
-import type { TxnPatch } from "./store";
+import type { TxnExpect, TxnPatch } from "./store";
 
 const REASON = z.string().min(3).max(200)
   .describe("Why, in a few words. It is written to the audit log, so no names, descriptions or amounts");
@@ -32,11 +32,13 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
 
   /**
    * Applies one change: skips it when every key of `after` already has that value in `before`, reports it on a
-   * dry run, and otherwise writes it and appends one audit line (dry runs and no-ops are not logged). `logged`
+   * dry run, and otherwise writes it and appends one audit line (dry runs and no-ops are not logged). A write that
+   * returns false found the row changed since the tool read it, and is reported as skipped. `logged`
    * replaces the values written to the log when they hold names. Returns the outcome the tool reports.
    */
   const apply = async (
-    tool: string, id: string, before: Values, after: Values, reason: string, dry: boolean, write: () => Promise<void>,
+    tool: string, id: string, before: Values, after: Values, reason: string, dry: boolean,
+    write: () => Promise<void | boolean>,
     logged: { id: string; before: Values; after: Values } = { id, before, after },
   ): Promise<Outcome> => {
     if (Object.keys(after).every((k) => JSON.stringify(before[k]) === JSON.stringify(after[k]))) {
@@ -45,10 +47,16 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
     if (dry) return { id, status: "would_update", before, after };
     // The log directory exists before the write, so a change never lands without its audit line.
     mkdirSync(dirname(ctx.auditPath), { recursive: true });
-    await write();
+    if ((await write()) === false) {
+      return { id, status: "skipped", why: "the row changed since it was read; read it again", before };
+    }
     appendFileSync(ctx.auditPath, JSON.stringify({ ts: new Date().toISOString(), tool, ...logged, reason }) + "\n");
     return { id, status: "updated", before, after };
   };
+
+  /** Returns the values of row `t` a category or transfer write was decided on, which the write then requires. */
+  const read = (t: TxnExpect): TxnExpect =>
+    ({ category_source: t.category_source, needs_review: t.needs_review, is_transfer: t.is_transfer });
 
   /** Sums the outcomes into the tool reply. */
   const result = (dry: boolean, results: Outcome[]) => reply({
@@ -107,7 +115,7 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
       const patch: TxnPatch = owned && t.category_id === i.category_id ?
           { needs_review: false } : after;
       results.push(await apply("set_category", i.id, before, { ...before, ...patch }, reason, dry,
-        () => store.updateTxn(i.id, patch)));
+        () => store.updateTxn(i.id, patch, read(t))));
     }
     return result(dry, results);
   }));
@@ -141,8 +149,8 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
     const unchanged = t.is_transfer === is_transfer;
     return result(dry_run, [unchanged ? { id, status: "unchanged", before } :
       await apply("mark_transfer", id, before, after, reason, dry_run, async () => {
-        if (is_transfer) await store.updateTxn(id, mark);
-        else after.cleared = await store.clearTransfer(id);
+        if (is_transfer) return store.updateTxn(id, mark, read(t));
+        after.cleared = await store.clearTransfer(id);
       })]);
   }));
 
@@ -174,8 +182,11 @@ export function registerWriteTools(server: McpServer, ctx: Ctx): void {
       return result(dry_run, [{ id: link_id, status: "skipped", why: "the owner decided this link; pass force",
         before }]);
     }
-    // `reasons` stays the matcher's evidence: it learns from the kind of evidence behind each decision.
-    const after = { status, source: owner_decided ? "user" as const : "auto" as const };
+    // `reasons` stays the matcher's evidence: it learns from the kind of evidence behind each decision. A model's
+    // decision stays 'auto' and adds the CHAT mark, which keeps the matcher from rebuilding the link on its next run.
+    const reasons = l.reasons.filter((x) => x !== CHAT);
+    const after = owner_decided ? { status, source: "user" as const, reasons } :
+      { status, source: "auto" as const, reasons: [...reasons, CHAT] };
     return result(dry_run, [await apply("review_link", link_id, before, after, reason, dry_run,
       () => store.updateLink(link_id, after))]);
   }));

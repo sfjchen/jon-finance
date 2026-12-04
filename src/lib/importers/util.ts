@@ -63,6 +63,17 @@ export function toAmount(s: string | undefined | null): number {
   return neg ? -v : v;
 }
 
+/**
+ * Returns a source id for a brokerage export row that is the same in every export covering its date: `base` (date,
+ * action, ticker, amount, quantity) plus a count of the earlier rows in this file with that base. A row's position
+ * moves between overlapping exports, so it cannot be part of the id, while 2 identical fills on 1 day keep 2 ids.
+ */
+export function stableKey(seen: Map<string, number>, base: string): string {
+  const n = (seen.get(base) ?? 0) + 1;
+  seen.set(base, n);
+  return `${base}:${n}`;
+}
+
 export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
