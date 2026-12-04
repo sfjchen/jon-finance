@@ -401,14 +401,14 @@ isOneToOne: false
                   Relationships: []
                 },"recurring_cancels": {
                   Row: {
-                    "cancelled_on": string,"created_at": string,"merchant_norm": string
+                    "approx": boolean,"cancelled_on": string,"created_at": string,"merchant_norm": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "cancelled_on"?: string,"created_at"?: string,"merchant_norm": string
+                    "approx"?: boolean,"cancelled_on"?: string,"created_at"?: string,"merchant_norm": string
                   }
                   Update: {
-                    "cancelled_on"?: string,"created_at"?: string,"merchant_norm"?: string
+                    "approx"?: boolean,"cancelled_on"?: string,"created_at"?: string,"merchant_norm"?: string
                   }
                   Relationships: []
                 },"shared_expenses": {

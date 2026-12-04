@@ -41,6 +41,11 @@ export function longDate(iso: string | Date): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** Formats an ISO date as its month and full year, e.g. "Jun 2026". */
+export function longMonth(iso: string): string {
+  return new Date(iso.slice(0, 10) + "T00:00:00").toLocaleDateString("en-US", { month: "short", year: "numeric" });
+}
+
 export function monthLabel(iso: string): string {
   const d = new Date(iso.slice(0, 10) + "T00:00:00");
   return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });

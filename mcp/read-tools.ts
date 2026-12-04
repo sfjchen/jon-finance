@@ -178,7 +178,7 @@ export function registerReadTools(server: McpServer, ctx: Ctx): void {
       merchant: redact(s.merchant), cadence: s.cadence, typical: s.typical, last_amount: s.lastAmount,
       last_date: s.lastDate, next: s.next, monthly: s.monthly, price_increase: s.creep, prior_typical: s.prior,
       subscription: s.sub, category: s.categoryName, charges: s.count, cancelled_on: s.cancelledOn,
-      charged_after_cancel: s.chargedAfterCancel,
+      cancelled_month_only: s.cancelApprox, charged_after_cancel: s.chargedAfterCancel,
     });
     const active = all.filter((s) => !s.stopped);
     return reply({

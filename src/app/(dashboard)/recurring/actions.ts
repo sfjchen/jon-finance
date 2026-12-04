@@ -17,7 +17,7 @@ type Result = { ok: true; note: string } | { ok: false; error: string };
 export async function setCancelled(input: { merchant: string; cancelled: boolean }): Promise<Result> {
   const { supabase } = await requireOwner();
   const { error } = input.cancelled ?
-    await supabase.from("recurring_cancels").upsert({ merchant_norm: input.merchant, cancelled_on: isoDate() }) :
+    await supabase.from("recurring_cancels").upsert({ merchant_norm: input.merchant, cancelled_on: isoDate(), approx: false }) :
     await supabase.from("recurring_cancels").delete().eq("merchant_norm", input.merchant);
   if (error) return { ok: false, error: error.message };
   revalidatePath("/recurring");

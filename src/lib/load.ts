@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import type { MatchTxn } from "@/lib/reimbursements/match";
 import type { LinkRow } from "@/lib/reimbursements/summary";
+import type { Cancel } from "@/lib/analytics/recurring";
 
 type Db = SupabaseClient<Database>;
 type Page<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
@@ -69,4 +70,11 @@ export async function loadLinks(db: Db): Promise<LinkRow[]> {
     ...l, amount: Number(l.amount), score: l.score === null ? null : Number(l.score),
     status: l.status as LinkRow["status"], source: l.source as LinkRow["source"],
   }));
+}
+
+/** Loads the owner's subscription cancels by merchant key, for the Recurring page and the MCP recurring tool. */
+export async function loadCancels(db: Db): Promise<Map<string, Cancel>> {
+  const { data, error } = await db.from("recurring_cancels").select("merchant_norm, cancelled_on, approx");
+  if (error) throw new Error(error.message);
+  return new Map((data ?? []).map((c) => [c.merchant_norm, { on: c.cancelled_on, approx: c.approx }]));
 }

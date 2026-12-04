@@ -9,7 +9,8 @@ import Link from "next/link";
 import { requireOwner } from "@/lib/auth";
 import { addDays, dayDiff, detectRecurring, HISTORY_DAYS, merchantHref, type Series } from "@/lib/analytics/recurring";
 import { loadLedger } from "@/lib/analytics/ledger";
-import { isoDate, money, moneyCompact, monthLabel, shortDate } from "@/lib/format";
+import { loadCancels } from "@/lib/load";
+import { isoDate, longMonth, money, moneyCompact, monthLabel, shortDate } from "@/lib/format";
 import { Amount } from "@/components/amount";
 import { KpiTile } from "@/components/kpi-tile";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,11 @@ const UPCOMING_DAYS = 30;
 /** Charges due this soon are bold in the Next column. */
 const SOON_DAYS = 7;
 
+/** Writes when the owner cancelled: "Nov 25", or "Jun 2026" when known only to the month. */
+function cancelDate(s: Series): string {
+  return s.cancelApprox ? longMonth(s.cancelledOn!) : shortDate(s.cancelledOn!);
+}
+
 /** Links a merchant name to the transactions behind it. */
 function Merchant({ s }: { s: Series }) {
   return <Link href={merchantHref(s.merchant)} className="hover:underline underline-offset-2">{s.merchant}</Link>;
@@ -37,11 +43,11 @@ function MerchantCell({ s }: { s: Series }) {
       <div className="flex items-center gap-1.5">
         <span className="truncate font-medium"><Merchant s={s} /></span>
         {s.chargedAfterCancel && s.cancelledOn ? (
-          <Badge variant="outline" className="text-down">Charged after you cancelled {shortDate(s.cancelledOn)}</Badge>
+          <Badge variant="outline" className="text-down">Charged after you cancelled {cancelDate(s)}</Badge>
         ) : null}
         {s.creep ? <Badge variant="outline" className="text-down">Up from {money(s.prior)}</Badge> : null}
         {s.cancelledOn && !s.chargedAfterCancel ? (
-          <Badge variant="secondary">Cancelled {shortDate(s.cancelledOn)}</Badge>
+          <Badge variant="secondary">Cancelled {cancelDate(s)}</Badge>
         ) : null}
       </div>
       <p className="text-xs text-muted-foreground truncate">
@@ -65,12 +71,10 @@ function Paid({ s }: { s: Series }) {
 export default async function RecurringPage() {
   const { supabase } = await requireOwner();
   const today = isoDate();
-  const [rows, { data: cancels, error }] = await Promise.all([
-    loadLedger(supabase, addDays(today, -HISTORY_DAYS)),
-    supabase.from("recurring_cancels").select("merchant_norm, cancelled_on"),
+  const [rows, cancels] = await Promise.all([
+    loadLedger(supabase, addDays(today, -HISTORY_DAYS)), loadCancels(supabase),
   ]);
-  if (error) throw error;
-  const all = detectRecurring(rows, today, new Map((cancels ?? []).map((c) => [c.merchant_norm, c.cancelled_on])));
+  const all = detectRecurring(rows, today, cancels);
   const active = all.filter((s) => !s.stopped);
   const stopped = all.filter((s) => s.stopped).sort((a, b) => b.lastDate.localeCompare(a.lastDate));
   const cancelled = stopped.filter((s) => s.cancelledOn);

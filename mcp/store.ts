@@ -11,8 +11,9 @@ import { loadLedger, type LedgerRow } from "@/lib/analytics/ledger";
 import type { HoldIn, SecIn } from "@/lib/analytics/investments";
 import type { NwPoint } from "@/lib/analytics/net-worth";
 import type { Closes, Note } from "@/lib/analytics/stock";
+import type { Cancel } from "@/lib/analytics/recurring";
 import type { StatementIn } from "@/lib/analytics/rewards";
-import { loadLinks, pageAll } from "@/lib/load";
+import { loadCancels, loadLinks, pageAll } from "@/lib/load";
 import { clearTransfer } from "@/lib/pipeline/transfers";
 import type { MatchTxn } from "@/lib/reimbursements/match";
 import type { LinkRow, Share, SharedRow } from "@/lib/reimbursements/summary";
@@ -110,8 +111,8 @@ export interface Store {
   shared(): Promise<SharedRow[]>;
   /** Person key to the name the owner gave it. */
   aliases(): Promise<Map<string, string>>;
-  /** Merchant key to the date the owner marked that subscription cancelled. */
-  cancels(): Promise<Map<string, string>>;
+  /** Merchant key to the owner's cancel of that subscription. */
+  cancels(): Promise<Map<string, Cancel>>;
   netWorthDaily(): Promise<NwPoint[]>;
   /** Daily balance snapshots of every account, oldest first. */
   snapshots(): Promise<Array<{ account_id: string; as_of: string; current: number | null }>>;
@@ -188,8 +189,7 @@ export function supabaseStore(db: Db): Store {
     shared: async () => ok(await db.from("shared_expenses")
       .select("transaction_id, expected_back, shares, written_off"))
       .map((s) => ({ ...s, expected_back: num(s.expected_back), shares: s.shares as unknown as Share[] })),
-    cancels: async () => new Map(ok(await db.from("recurring_cancels").select("merchant_norm, cancelled_on"))
-      .map((c) => [c.merchant_norm, c.cancelled_on])),
+    cancels: () => loadCancels(db),
     aliases: async () => new Map(ok(await db.from("person_aliases").select("person_key, display_name"))
       .map((a) => [a.person_key, a.display_name])),
     netWorthDaily: async () => (await pageAll((from, to) => db.from("v_net_worth_daily")
